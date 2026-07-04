@@ -159,6 +159,65 @@ These run only when `CLAW_FLAVOR=openclaw`:
 
 - `hailo-ollama` on `127.0.0.1:8000`
 - optional `hailo-sanitize-proxy` on `127.0.0.1:8081`
+- `hailo-npu-arbiter` on `127.0.0.1:8090` (see below - mediates Vision/OCR vs. LLM access to the single shared NPU/SRAM)
+
+### NPU Arbiter (`hailo-npu-arbiter.service`, port 8090)
+
+Hailo-10H has ONE shared SRAM - a local LLM (`hailo-ollama`) and a Vision/OCR
+workload (e.g. a separate camera/inference process) cannot use the NPU at the
+same time. `scripts/hailo-npu-arbiter.py` (deployed at
+`/usr/local/bin/hailo-npu-arbiter.py`) is a small priority scheduler in front
+of both: Vision/OCR is P0 (short frames, runs immediately, preempts the LLM),
+the LLM is P1 (long generations, waits its turn).
+
+```
+POST /vision/start   - claim the NPU for vision (preempts LLM if active)
+POST /vision/stop    - release the vision slot (LLM auto-restarts if it was preempted)
+POST /llm/acquire    - claim the NPU for LLM generation (blocks while vision is active)
+POST /llm/release    - release the LLM slot
+GET  /llm/wait        - long-poll until the LLM API is ready (max 60s)
+GET  /status          - JSON status: state (IDLE/VISION_ACTIVE/LLM_ACTIVE/SWITCHING) + stats
+POST /llm/restart     - manually restart hailo-ollama
+```
+
+Client library: `hailo_npu_arbiter_client` (drop-in replacement for
+`systemctl stop/start hailo-ollama` around vision workloads - falls back to
+that if the arbiter HTTP endpoint isn't reachable).
+
+Env vars (`hailo-npu-arbiter.service`): `HAILO_ARBITER_PORT` (8090),
+`HAILO_LLM_SERVICE` (hailo-ollama.service), `HAILO_SRAM_SETTLE` (0.3s pause
+after each context switch), `HAILO_VISION_TIMEOUT` (120s - force-releases a
+vision slot held too long, crash protection), `HAILO_SWITCHING_TIMEOUT` (20s -
+see fix history below), `HAILO_LLM_QUEUE_TIMEOUT` (180s), `HAILO_LLM_STARTUP` (30s).
+
+**Known bug, fixed:** the `SWITCHING` state (transition between vision and LLM)
+could get stuck forever if a client crashed/was killed before the SRAM-settle
+completed - every subsequent `vision_start()`/`llm_acquire()` would then block
+until its own timeout, making both vision and the local LLM appear "broken" or
+unreliable (this is very likely why parallel OCR/vision + LLM-chat usage felt
+unreliable). The watchdog's `SWITCHING`-recovery path existed only as a
+comment ("if SWITCHING > 20s -> force IDLE") with no actual implementation -
+now implemented: `scripts/hailo-npu-arbiter.py` tracks a `_switching_ts`
+timestamp and force-recovers to `IDLE` (+ restarts the LLM if needed) after
+`HAILO_SWITCHING_TIMEOUT`. Deploy with:
+```bash
+sudo cp scripts/hailo-npu-arbiter.py /usr/local/bin/hailo-npu-arbiter.py
+sudo systemctl restart hailo-npu-arbiter.service
+```
+
+### Available local models
+
+The installer now enforces a **single-model runtime policy** and pins the local
+stack to `qwen3:1.7b`. If other Hailo models are already present, the installer
+prunes them after setup so OpenClaw always sees one stable default and avoids
+accidental context reloads or model drift.
+
+If you want to experiment manually, `hailo-gen-ai-model-zoo` still ships more
+pre-packaged manifests under `/usr/share/hailo-ollama/models/manifests/`
+(`qwen2.5:1.5b`, `qwen2:1.5b`, `qwen2.5-coder:1.5b`, `deepseek_r1:1.5b`,
+`llama3.2:1b`). Be aware that re-pulling/switching them is outside the default
+installer path and reintroduces the same single-SRAM context-switch tradeoffs
+described above.
 
 ### Why proxy is often required
 
@@ -331,6 +390,35 @@ sudo journalctl -u hailo-ollama -f
 curl http://localhost:8000/api/version
 ```
 
+If `systemctl restart` doesn't help and the service keeps crash-looping
+("Couldn't bind. Address already in use" in the logs), an **orphaned
+hailo-ollama process** (not tracked by systemd, e.g. left over from a manual
+test run) is likely still holding port 8000:
+```bash
+sudo ss -tlnp | grep 8000        # find the real PID holding the port
+kill -TERM <pid>                  # or kill -KILL if it doesn't respond
+sudo systemctl reset-failed hailo-ollama.service
+sudo systemctl restart hailo-ollama.service
+```
+
+### NPU arbiter stuck / vision or LLM calls time out
+
+```bash
+curl http://127.0.0.1:8090/status
+```
+If `state` is stuck at `SWITCHING` for more than ~20s (and not recovering on
+its own), you're likely on an arbiter build older than the `_switching_ts`
+fix (see "NPU Arbiter" above) - deploy the fixed
+`scripts/hailo-npu-arbiter.py` and `sudo systemctl restart hailo-npu-arbiter.service`.
+This state also blocks `hailo-sanitize-proxy` from doing useful work (it
+depends on `hailo-ollama` being reachable) - after fixing the arbiter, also
+check the proxy actually came back up (`Requires=` does not auto-retry a
+dependent unit once its dependency recovers):
+```bash
+sudo systemctl status hailo-sanitize-proxy.service
+sudo systemctl start hailo-sanitize-proxy.service   # if still inactive
+```
+
 ### OpenClaw cannot reach model provider
 
 ```bash
@@ -361,8 +449,11 @@ sudo usermod -aG docker $USER && newgrp docker
 The installer defines two named agents:
 
 - **main** — generalist, `hailo/qwen3:1.7b` (the default agent you chat with).
-- **fixer** — review/repair, `hailo/qwen2.5-coder:1.5b`. It reviews and improves
-  the main agent's outputs, configs and the proxy's tuning.
+- **fixer** — review/repair, `google/gemini-1.5-pro` by default. It reviews and
+  improves the main agent's outputs, configs and the proxy's tuning. The
+  installer will prompt for `GOOGLE_API_KEY` in interactive mode when needed,
+  or you can set `FIXER_MODEL`, `FIXER_PROVIDER_ID`, `FIXER_MODEL_ID` and
+  `GOOGLE_API_KEY` yourself before or after install.
 
 ### Bounded 24h auto-optimizer (opt-in)
 

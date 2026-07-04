@@ -19,6 +19,7 @@ OPENCLAW_CONFIG="$HOME/.openclaw/openclaw.json"
 MOLTBOOK_CONFIG_DIR="$HOME/.config/moltbook"
 OFFLINE_DIR="$SCRIPT_DIR/offline_bundle"
 HAILO_LOCAL_PACKAGE_DIR="${HAILO_LOCAL_PACKAGE_DIR:-$HOME/Downloads}"
+EXPLICIT_HAILORT_DEB="${EXPLICIT_HAILORT_DEB:-$HOME/Downloads/hailort_5.3.0_arm64.deb}"
 
 # Keep repeated CLI runs snappy on small hosts and avoid respawn churn.
 export NODE_COMPILE_CACHE="${NODE_COMPILE_CACHE:-/var/tmp/openclaw-compile-cache}"
@@ -32,6 +33,9 @@ NON_INTERACTIVE=${NON_INTERACTIVE:-false}
 USE_SANITIZER_PROXY_ON_OLLAMA=${USE_SANITIZER_PROXY_ON_OLLAMA:-true}
 USE_OPENCLAW_TOOLS=${USE_OPENCLAW_TOOLS:-true}
 CLAW_FLAVOR=${CLAW_FLAVOR:-openclaw}
+FIXER_PROVIDER_ID=${FIXER_PROVIDER_ID:-google}
+FIXER_MODEL_ID=${FIXER_MODEL_ID:-gemini-1.5-pro}
+FIXER_MODEL=${FIXER_MODEL:-${FIXER_PROVIDER_ID}/${FIXER_MODEL_ID}}
 UNIFIED_FACADE_HTTP_PORT=${UNIFIED_FACADE_HTTP_PORT:-8787}
 if [[ -z "${OPENCLAW_FIXED_TOKEN:-}" ]]; then
     # Generate a unique gateway token per install. Avoids shipping a shared
@@ -87,6 +91,57 @@ print_error() {
     echo -e "${RED}[✗]${NC} $1"
 }
 
+install_hailo_npu_arbiter() {
+    local arbiter_src="$SCRIPT_DIR/scripts/hailo-npu-arbiter.py"
+
+    if [[ ! -f "$arbiter_src" ]]; then
+        print_warn "hailo-npu-arbiter.py not found at $arbiter_src - skipping arbiter install"
+        return 0
+    fi
+
+    print_step "Installing Hailo NPU arbiter service..."
+    sudo cp "$arbiter_src" /usr/local/bin/hailo-npu-arbiter.py
+    sudo chmod +x /usr/local/bin/hailo-npu-arbiter.py
+
+    sudo tee /etc/systemd/system/hailo-npu-arbiter.service > /dev/null <<EOF
+[Unit]
+Description=Hailo NPU Arbiter (Vision/OCR vs. LLM scheduler)
+After=network.target hailo-ollama.service
+Wants=network.target
+Requires=hailo-ollama.service
+
+[Service]
+Type=simple
+User=$USER
+Group=$USER
+ExecStart=/usr/bin/python3 /usr/local/bin/hailo-npu-arbiter.py
+Restart=always
+RestartSec=3
+Environment=HAILO_ARBITER_PORT=8090
+Environment=HAILO_LLM_SERVICE=hailo-ollama.service
+Environment=HAILO_LLM_URL=http://127.0.0.1:8000
+Environment=HAILO_SRAM_SETTLE=0.3
+Environment=HAILO_VISION_TIMEOUT=120
+Environment=HAILO_SWITCHING_TIMEOUT=20
+Environment=HAILO_LLM_QUEUE_TIMEOUT=180
+Environment=HAILO_LLM_STARTUP=30
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+    sudo systemctl daemon-reload
+    sudo systemctl enable hailo-npu-arbiter.service
+    sudo systemctl restart hailo-npu-arbiter.service
+
+    sleep 1
+    if curl -s http://127.0.0.1:8090/status >/dev/null 2>&1; then
+        print_step "Hailo NPU arbiter running on port 8090"
+    else
+        print_warn "Hailo NPU arbiter may not have started - check: journalctl -u hailo-npu-arbiter.service"
+    fi
+}
+
 prompt_yes_no() {
     local prompt="$1"
     local default="${2:-n}"
@@ -125,6 +180,58 @@ prompt_input() {
         read -p "$prompt: " response
         echo "$response"
     fi
+}
+
+prune_hailo_models_except_primary() {
+    local keep_model="${1:-qwen3:1.7b}"
+    print_step "Removing non-primary Hailo models (keeping $keep_model)..."
+
+    python3 - "$keep_model" <<'PY'
+import json
+import subprocess
+import sys
+
+keep = sys.argv[1]
+try:
+    tags = subprocess.check_output(
+        ["curl", "-fsS", "http://127.0.0.1:8000/api/tags"], text=True
+    )
+except (subprocess.CalledProcessError, FileNotFoundError) as exc:
+    print(f"[model-prune] unable to read model tags: {exc}", file=sys.stderr)
+    raise SystemExit(0)
+
+try:
+    payload = json.loads(tags)
+except json.JSONDecodeError as exc:
+    print(f"[model-prune] invalid tags payload: {exc}", file=sys.stderr)
+    raise SystemExit(0)
+
+for item in payload.get("models", []):
+    name = item.get("name") or item.get("model")
+    if not name or name == keep:
+        continue
+    result = subprocess.run(
+        [
+            "curl",
+            "-fsS",
+            "-H",
+            "Content-Type: application/json",
+            "-d",
+            json.dumps({"model": name}),
+            "http://127.0.0.1:8000/api/delete",
+        ],
+        check=False,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    if result.returncode != 0:
+        err = (result.stderr or "").strip()
+        print(
+            f"[model-prune] failed to remove {name}: {err or f'exit {result.returncode}'}",
+            file=sys.stderr,
+        )
+PY
 }
 
 extract_semver() {
@@ -270,6 +377,56 @@ install_local_hailo_stack_from_dir() {
     fi
 
     print_step "Local Hailo package update complete"
+}
+
+install_hailo_apps_python_stack() {
+    print_header "Hailo Apps Python Stack (system-wide, no venv)"
+
+    local pkg_dir="${HAILO_LOCAL_PACKAGE_DIR:-$HOME/Downloads}"
+    local py_tag
+    py_tag="cp$(python3 -c 'import sys; print(f"{sys.version_info.major}{sys.version_info.minor}")' 2>/dev/null)"
+
+    # 1) PyHailoRT (hailo_platform) Python binding. The wheel's cpXX tag must match
+    #    the system python (e.g. cp313 -> Python 3.13) AND its version must match the
+    #    installed libhailort from the .deb. We pick the newest matching wheel.
+    local hailort_whl=""
+    if [[ -n "$py_tag" ]]; then
+        hailort_whl=$(ls -1 "$pkg_dir"/hailort-*-"${py_tag}"-"${py_tag}"-linux_aarch64.whl 2>/dev/null | sort -V | tail -n1)
+    fi
+    if [[ -n "$hailort_whl" ]]; then
+        print_step "Installing PyHailoRT wheel: $(basename "$hailort_whl")"
+        if ! python3 -m pip install --break-system-packages --force-reinstall "$hailort_whl"; then
+            print_warn "PyHailoRT wheel install failed ($hailort_whl)"
+        fi
+    elif python3 -c "import hailo_platform" 2>/dev/null; then
+        print_step "No matching PyHailoRT wheel ($py_tag) in $pkg_dir; using system hailo_platform from .deb"
+    else
+        print_warn "No PyHailoRT wheel ($py_tag) found in $pkg_dir and hailo_platform is missing"
+    fi
+
+    # 2) TAPPAS Core Python binding (used by the GStreamer pipeline apps).
+    local tappas_whl=""
+    tappas_whl=$(ls -1 "$pkg_dir"/hailo_tappas_core_python_binding-*-py3-none-any.whl 2>/dev/null | sort -V | tail -n1)
+    if [[ -n "$tappas_whl" ]]; then
+        print_step "Installing TAPPAS Core Python binding: $(basename "$tappas_whl")"
+        if ! python3 -m pip install --break-system-packages "$tappas_whl"; then
+            print_warn "TAPPAS Core Python binding install failed ($tappas_whl)"
+        fi
+    fi
+
+    # 3) hailo-apps Python dependencies (core + OCR extra), installed system-wide.
+    #    Mirrors hailo-apps/pyproject.toml [project.dependencies] + [ocr]. Failures
+    #    are non-fatal (some build-from-source deps like lap/cython_bbox may need
+    #    extra toolchain bits) so the rest of the installer still completes.
+    print_step "Installing hailo-apps Python dependencies (core + OCR)..."
+    if ! python3 -m pip install --break-system-packages \
+        numpy setproctitle "opencv-python<=4.10.0.84" python-dotenv pyyaml Pillow \
+        lancedb tokenizers loguru "scipy>=1.9.3" lap cython_bbox tqdm \
+        paddlepaddle shapely pyclipper symspellpy; then
+        print_warn "Some hailo-apps Python dependencies failed to install (see pip output above)"
+    fi
+
+    print_step "Hailo Apps Python stack installation complete"
 }
 
 escape_sed_replacement() {
@@ -744,42 +901,12 @@ prepare_offline_bundle() {
         cd "$OFFLINE_DIR"
     fi
     
-    # Hailo model selection and download
-    print_header "Select Hailo Model for Offline Bundle"
-    
-    echo "Available Hailo-optimized models:"
+    print_header "Prepare Offline Hailo Model Bundle"
+    echo "Single-model policy enabled: only qwen3:1.7b will be bundled."
     echo ""
-    echo "  1) qwen3:1.7b               - Newest model in GenAI 5.3.0 (recommended)"
-    echo "  2) qwen2.5-coder:1.5b       - Optimized for coding"
-    echo "  3) qwen2.5:1.5b             - Improved general purpose"
-    echo "  4) qwen2:1.5b               - General purpose"
-    echo "  5) llama3.2:1b              - Meta's compact model"
-    echo "  6) deepseek_r1:1.5b         - Reasoning-focused model"
-    echo "  7) All models               - Download all available models"
-    echo "  8) Skip                     - Don't download any models"
-    echo ""
-    
-    MODEL_CHOICE=$(prompt_input "Select model to bundle" "1")
-    
+
     mkdir -p hailo_models
-    
-    case $MODEL_CHOICE in
-        1) MODELS_TO_DOWNLOAD="qwen3:1.7b" ;;
-        2) MODELS_TO_DOWNLOAD="qwen2.5-coder:1.5b" ;;
-        3) MODELS_TO_DOWNLOAD="qwen2.5:1.5b" ;;
-        4) MODELS_TO_DOWNLOAD="qwen2:1.5b" ;;
-        5) MODELS_TO_DOWNLOAD="llama3.2:1b" ;;
-        6) MODELS_TO_DOWNLOAD="deepseek_r1:1.5b" ;;
-        7) MODELS_TO_DOWNLOAD="qwen3:1.7b qwen2.5-coder:1.5b qwen2.5:1.5b qwen2:1.5b llama3.2:1b deepseek_r1:1.5b" ;;
-        8) MODELS_TO_DOWNLOAD="" ;;
-        *) MODELS_TO_DOWNLOAD="qwen3:1.7b" ;;
-    esac
-    
-    # Ask about RAG embedding model
-    echo ""
-    if prompt_yes_no "Include nomic-embed-text for RAG (document search)?"; then
-        MODELS_TO_DOWNLOAD="$MODELS_TO_DOWNLOAD nomic-embed-text"
-    fi
+    MODELS_TO_DOWNLOAD="qwen3:1.7b"
     
     if [[ -n "$MODELS_TO_DOWNLOAD" ]]; then
         if command -v hailo-ollama &> /dev/null; then
@@ -1014,18 +1141,58 @@ phase2_hailo_setup() {
             print_warn "Expected at least: hailort_*.deb, hailort-pcie-driver_*.deb, hailo_gen_ai_model_zoo_*.deb"
         fi
     fi
+    
+    # Install any local Hailo packages from Downloads directory  
+    if [[ -d "$HAILO_LOCAL_PACKAGE_DIR" ]]; then
+        local -a local_hailort_debs=()
+        
+        # Collect all hailort .deb files
+        shopt -s nullglob
+        local_hailort_debs=("$HAILO_LOCAL_PACKAGE_DIR"/hailort*.deb)
+        shopt -u nullglob
+        
+        if [[ ${#local_hailort_debs[@]} -gt 0 ]]; then
+           print_step "Installing local HailoRT packages from $HAILO_LOCAL_PACKAGE_DIR..."
+           for deb_file in "${local_hailort_debs[@]}"; do
+               print_step "Installing: $(basename "$deb_file")"
+               sudo apt install -y "$deb_file" 2>/dev/null || sudo dpkg -i "$deb_file" 2>/dev/null || true
+           done
+           sudo apt-get install -f -y 2>/dev/null || true
+        fi
+    fi
 
     if [[ "$LOCAL_HAILO_STACK_UPDATED" != "true" ]]; then
+        if [[ -f "$EXPLICIT_HAILORT_DEB" ]]; then
+            print_step "Installing explicit HailoRT package: $EXPLICIT_HAILORT_DEB"
+            sudo apt install -y "$EXPLICIT_HAILORT_DEB" || sudo dpkg -i "$EXPLICIT_HAILORT_DEB" || true
+        fi
+
         if ! command -v hailortcli &> /dev/null; then
             print_step "Installing Hailo software stack..."
             
             if [[ "$OFFLINE_MODE" == "true" ]]; then
-                # Offline: Install from bundled .deb packages
+                # Offline: Try local packages first, then bundled
+                local packages_installed=false
+                
+                # Try installing from local package directory
+                if compgen -G "$HAILO_LOCAL_PACKAGE_DIR/hailort*.deb" > /dev/null || compgen -G "$HAILO_LOCAL_PACKAGE_DIR/hailo*.deb" > /dev/null; then
+                    print_step "Installing local Hailo packages from $HAILO_LOCAL_PACKAGE_DIR..."
+                    sudo dpkg -i "$HAILO_LOCAL_PACKAGE_DIR"/hailort*.deb "$HAILO_LOCAL_PACKAGE_DIR"/hailo*.deb 2>/dev/null || true
+                    sudo apt-get install -f -y 2>/dev/null || true
+                    packages_installed=true
+                fi
+                
+                # Fallback: Install from bundled .deb packages
                 if compgen -G "$OFFLINE_DIR/hailo_debs/hailo-h10-all*.deb" > /dev/null; then
-                    sudo dpkg -i "$OFFLINE_DIR/hailo_debs/"*.deb || sudo apt-get install -f -y
+                    if [[ "$packages_installed" != "true" ]]; then
+                        print_step "Installing bundled Hailo-10H packages..."
+                        sudo dpkg -i "$OFFLINE_DIR/hailo_debs/"*.deb || sudo apt-get install -f -y
+                    fi
                 else
-                    print_warn "Hailo-10H packages not found in offline bundle."
-                    print_warn "You will need to install manually when internet is available."
+                    if [[ "$packages_installed" != "true" ]]; then
+                        print_warn "Hailo packages not found in $HAILO_LOCAL_PACKAGE_DIR or offline bundle."
+                        print_warn "You will need to install manually when internet is available."
+                    fi
                 fi
             else
                 # Online fallback: Install via apt (Raspberry Pi's official method)
@@ -1202,37 +1369,9 @@ phase2_hailo_setup() {
         print_step "$REQUIRED_LIB found - compatible with hailo-ollama"
     fi
     
-    # Benchmarked on Pi5 + Hailo 5.3.0: qwen3:1.7b is fastest (~12s) AND most
-    # coherent of the bundled models, so it is the recommended/primary default.
-    # Proxy token caps (192/128) and unset penalties were verified optimal -
-    # see tuning notes in hailo-sanitize-proxy.py. Do not raise caps for 1.x B models.
-    # Prompt user to select model
-    echo "Available Hailo-optimized models:"
-    echo ""
-    echo "  1) qwen3:1.7b               - Newest model in GenAI 5.3.0 (recommended)"
-    echo "  2) qwen2.5-coder:1.5b       - Optimized for coding"
-    echo "  3) qwen2.5:1.5b             - Improved general purpose"
-    echo "  4) qwen2:1.5b               - General purpose"
-    echo "  5) llama3.2:1b              - Meta's compact model"
-    echo "  6) deepseek_r1:1.5b         - Reasoning-focused model"
-    echo "  7) All available models     - Install all currently supported models"
-    echo ""
-    
-    MODEL_CHOICE=$(prompt_input "Select model" "1")
-    
-    case $MODEL_CHOICE in
-        1) SELECTED_MODEL="qwen3:1.7b"; SELECTED_MODELS="$SELECTED_MODEL" ;;
-        2) SELECTED_MODEL="qwen2.5-coder:1.5b"; SELECTED_MODELS="$SELECTED_MODEL" ;;
-        3) SELECTED_MODEL="qwen2.5:1.5b"; SELECTED_MODELS="$SELECTED_MODEL" ;;
-        4) SELECTED_MODEL="qwen2:1.5b"; SELECTED_MODELS="$SELECTED_MODEL" ;;
-        5) SELECTED_MODEL="llama3.2:1b"; SELECTED_MODELS="$SELECTED_MODEL" ;;
-        6) SELECTED_MODEL="deepseek_r1:1.5b"; SELECTED_MODELS="$SELECTED_MODEL" ;;
-        7)
-            SELECTED_MODEL="qwen3:1.7b"
-            SELECTED_MODELS="qwen3:1.7b qwen2.5-coder:1.5b qwen2.5:1.5b qwen2:1.5b llama3.2:1b deepseek_r1:1.5b"
-            ;;
-        *) SELECTED_MODEL="qwen3:1.7b"; SELECTED_MODELS="$SELECTED_MODEL" ;;
-    esac
+    # Single-model policy: pin runtime to qwen3:1.7b only.
+    SELECTED_MODEL="qwen3:1.7b"
+    SELECTED_MODELS="$SELECTED_MODEL"
     
     print_step "Selected primary model: $SELECTED_MODEL"
     print_step "Models to install: $SELECTED_MODELS"
@@ -1298,7 +1437,7 @@ EOF
     
     if [[ "$OFFLINE_MODE" == "true" ]]; then
         for model in $SELECTED_MODELS; do
-            MODEL_DIR_NAME="${model//:/\/}"  # Convert qwen2:1.5b to qwen2/1.5b
+            MODEL_DIR_NAME="${model//:/\/}"  # Convert qwen3:1.7b to qwen3/1.7b
             if [[ -d "$OFFLINE_DIR/hailo_models/$MODEL_DIR_NAME" ]]; then
                 print_step "Installing $model from offline bundle..."
                 mkdir -p ~/.hailo-ollama/models
@@ -1349,6 +1488,8 @@ EOF
         done
     fi
     
+    prune_hailo_models_except_primary "$SELECTED_MODEL"
+
     # Store selected model for later use in config
     HAILO_MODEL="$SELECTED_MODEL"
     
@@ -1408,6 +1549,8 @@ EOF
     else
         print_warn "Skipping sanitizing proxy (USE_SANITIZER_PROXY_ON_OLLAMA=false)"
     fi
+
+    install_hailo_npu_arbiter
     
     print_step "Hailo GenAI stack configured with $SELECTED_MODEL"
 }
@@ -1462,6 +1605,10 @@ phase3_openclaw_install() {
     #   3. Explicit config with "api": "openai-completions" uses /v1/chat/completions
     print_step "Configuring Hailo $HAILO_MODEL as primary model..."
     mkdir -p "$(dirname "$OPENCLAW_CONFIG")"
+    local previous_openclaw_config="$HOME/.openclaw/openclaw.pre-phase3.json"
+    if [[ -f "$OPENCLAW_CONFIG" ]]; then
+        cp "$OPENCLAW_CONFIG" "$previous_openclaw_config" 2>/dev/null || true
+    fi
     
     # Remove any old iptables redirect rules from previous install attempts
     sudo iptables -t nat -D OUTPUT -p tcp -d 127.0.0.1 --dport 11434 -j REDIRECT --to-port 8000 2>/dev/null || true
@@ -1477,9 +1624,27 @@ phase3_openclaw_install() {
     # Use a dedicated custom provider id ("hailo") to avoid Ollama-native probes
     # like /api/show that can fail on hailo-ollama.
     HAILO_PROVIDER_ID="hailo"
-    HAILO_PROVIDER_MODEL="${HAILO_PROVIDER_ID}/${HAILO_MODEL:-qwen2:1.5b}"
-    MODEL_ID="${HAILO_MODEL:-qwen2:1.5b}"
+    HAILO_PROVIDER_MODEL="${HAILO_PROVIDER_ID}/${HAILO_MODEL:-qwen3:1.7b}"
+    MODEL_ID="${HAILO_MODEL:-qwen3:1.7b}"
     MODEL_BASE_URL="$(get_hailo_openai_base_url)"
+    local fixer_model="${FIXER_MODEL:-google/gemini-1.5-pro}"
+    if [[ "$fixer_model" == google/* ]] && [[ -z "${GOOGLE_API_KEY:-}" ]] && [[ "$NON_INTERACTIVE" != "true" && -t 0 ]]; then
+        echo ""
+        print_step "Fixer is configured for $fixer_model (Google API)"
+        read -r -s -p "Enter GOOGLE_API_KEY for Fixer (leave empty to set later): " GOOGLE_API_KEY
+        echo ""
+        export GOOGLE_API_KEY
+    fi
+
+    if [[ "$fixer_model" == google/* ]]; then
+        if [[ -n "${GOOGLE_API_KEY:-}" ]]; then
+            print_step "Google API key detected for Fixer model $fixer_model"
+        else
+            print_warn "Fixer uses $fixer_model but GOOGLE_API_KEY is not set yet"
+            print_warn "Set it later in ~/.openclaw/.env as GOOGLE_API_KEY=..."
+        fi
+    fi
+
     if [[ "$USE_SANITIZER_PROXY_ON_OLLAMA" != "true" ]]; then
         print_warn "Sanitizing proxy disabled; OpenClaw will call hailo-ollama directly"
     fi
@@ -1538,52 +1703,7 @@ phase3_openclaw_install() {
             "input": ["text"],
             "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
             "contextWindow": 32768,
-            "maxTokens": 192
-          },
-          {
-            "id": "qwen2.5-coder:1.5b",
-            "name": "qwen2.5-coder:1.5b",
-            "reasoning": false,
-            "input": ["text"],
-            "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
-            "contextWindow": 32768,
-            "maxTokens": 192
-          },
-          {
-            "id": "qwen2.5:1.5b",
-            "name": "qwen2.5:1.5b",
-            "reasoning": false,
-            "input": ["text"],
-            "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
-            "contextWindow": 32768,
-            "maxTokens": 192
-          },
-          {
-            "id": "qwen2:1.5b",
-            "name": "qwen2:1.5b",
-            "reasoning": false,
-            "input": ["text"],
-            "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
-            "contextWindow": 32768,
-            "maxTokens": 192
-          },
-          {
-            "id": "llama3.2:1b",
-            "name": "llama3.2:1b",
-            "reasoning": false,
-            "input": ["text"],
-            "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
-            "contextWindow": 32768,
-            "maxTokens": 192
-          },
-          {
-            "id": "deepseek_r1:1.5b",
-            "name": "deepseek_r1:1.5b",
-            "reasoning": false,
-            "input": ["text"],
-            "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
-            "contextWindow": 32768,
-            "maxTokens": 192
+            "maxTokens": 1024
           }
         ]
       }
@@ -1595,23 +1715,8 @@ phase3_openclaw_install() {
         "primary": "$HAILO_PROVIDER_MODEL"
       },
       "models": {
-        "'"$HAILO_PROVIDER_ID"'/qwen3:1.7b": {
-          "streaming": false
-        },
-        "'"$HAILO_PROVIDER_ID"'/qwen2.5-coder:1.5b": {
-          "streaming": false
-        },
-        "'"$HAILO_PROVIDER_ID"'/qwen2.5:1.5b": {
-          "streaming": false
-        },
-        "'"$HAILO_PROVIDER_ID"'/qwen2:1.5b": {
-          "streaming": false
-        },
-        "'"$HAILO_PROVIDER_ID"'/llama3.2:1b": {
-          "streaming": false
-        },
-        "'"$HAILO_PROVIDER_ID"'/deepseek_r1:1.5b": {
-          "streaming": false
+                "${HAILO_PROVIDER_ID}/qwen3:1.7b": {
+          "streaming": true
         }
       },
       "contextInjection": "continuation-skip",
@@ -1639,6 +1744,44 @@ phase3_openclaw_install() {
   }
 }
 EOF
+
+    # Preserve Signal channel/plugin settings from the previous config so a
+    # rerun that stops before Phase 7 doesn't silently disable Signal replies.
+    if [[ -f "$previous_openclaw_config" ]]; then
+        python3 - <<'PY' "$OPENCLAW_CONFIG" "$previous_openclaw_config"
+import json
+import sys
+from pathlib import Path
+
+new_path = Path(sys.argv[1])
+old_path = Path(sys.argv[2])
+
+try:
+    new_cfg = json.loads(new_path.read_text(encoding="utf-8"))
+    old_cfg = json.loads(old_path.read_text(encoding="utf-8"))
+except Exception:
+    raise SystemExit(0)
+
+old_plugins = old_cfg.get("plugins", {})
+old_allow = old_plugins.get("allow", [])
+if isinstance(old_allow, list) and "signal" in old_allow:
+    plugins = new_cfg.setdefault("plugins", {})
+    allow = plugins.setdefault("allow", [])
+    if "signal" not in allow:
+        allow.append("signal")
+    entries = plugins.setdefault("entries", {})
+    old_entries = old_plugins.get("entries", {}) if isinstance(old_plugins.get("entries", {}), dict) else {}
+    if isinstance(old_entries.get("signal"), dict):
+        entries["signal"] = old_entries["signal"]
+
+old_signal = old_cfg.get("channels", {}).get("signal") if isinstance(old_cfg.get("channels", {}), dict) else None
+if isinstance(old_signal, dict) and old_signal.get("enabled"):
+    channels = new_cfg.setdefault("channels", {})
+    channels["signal"] = old_signal
+
+new_path.write_text(json.dumps(new_cfg, indent=2) + "\n", encoding="utf-8")
+PY
+    fi
 
     if ! openclaw config validate >/dev/null 2>&1; then
         print_error "Generated OpenClaw config failed validation"
@@ -1677,7 +1820,18 @@ OPENCLAW_GATEWAY_TOKEN=$OPENCLAW_FIXED_TOKEN
 NODE_COMPILE_CACHE=$NODE_COMPILE_CACHE
 OPENCLAW_NO_RESPAWN=$OPENCLAW_NO_RESPAWN
 EOF
+    if [[ -n "${GOOGLE_API_KEY:-}" ]]; then
+        printf 'GOOGLE_API_KEY=%s\n' "$GOOGLE_API_KEY" >> "$HOME/.openclaw/.env"
+    fi
     chmod 600 "$HOME/.openclaw/.env"
+
+    # Keep systemd gateway token in sync with the freshly written config token.
+    # Without this, OpenClaw can restart with an older service token and warn.
+    print_step "Syncing OpenClaw gateway service token..."
+    if ! openclaw gateway install --force >/dev/null 2>&1; then
+        print_warn "Could not sync gateway token via 'openclaw gateway install --force'"
+        print_warn "Gateway may keep using an older token until manually reinstalled"
+    fi
     
     # Restart OpenClaw daemon so it picks up the new config.
     print_step "Restarting OpenClaw daemon with Hailo model config..."
@@ -2092,7 +2246,7 @@ phase4_deploy_config() {
     
     mkdir -p "$OPENCLAW_WORKSPACE"
     mkdir -p "$OPENCLAW_WORKSPACE/skills/molt_tools"
-    
+
     # Copy clawdbot-assistant.md as CLAUDE.md and AGENTS.md
     if [[ -f "$SCRIPT_DIR/clawdbot-assistant.md" ]]; then
         cp "$SCRIPT_DIR/clawdbot-assistant.md" "$OPENCLAW_WORKSPACE/CLAUDE.md"
@@ -2143,23 +2297,27 @@ phase4_deploy_config() {
 }
 
 # Define two named agents: "main" (generalist, qwen3:1.7b) and "fixer"
-# (review/repair, qwen2.5-coder:1.5b). The fixer reviews and improves the main
+# (review/repair, Google Gemini 1.5 via Google API). The fixer reviews and
+# improves the main
 # agent's outputs/configs/code. Idempotent: writes the fixer workspace +
 # instructions and patches agents.list via the validated config patcher. To use
-# a stronger cloud model for repair later, add a provider+key and change the
-# fixer's model.primary to e.g. "anthropic/claude-..." then restart the gateway.
+# another cloud model later, change FIXER_MODEL/FIXER_PROVIDER_ID/FIXER_MODEL_ID
+# and restart the gateway.
 setup_named_agents() {
     print_header "Configure named agents (main + fixer)"
-    local provider="${HAILO_PROVIDER_ID:-hailo}"
+    local main_provider="${HAILO_PROVIDER_ID:-hailo}"
+    local fixer_model="${FIXER_MODEL:-google/gemini-1.5-pro}"
+    local escaped_fixer_model
     local fixer_ws="$HOME/.openclaw/workspace-fixer"
     local fixer_dir="$HOME/.openclaw/agents/fixer"
     mkdir -p "$fixer_ws" "$fixer_dir"
+    escaped_fixer_model=$(escape_sed_replacement "$fixer_model")
 
     cat > "$fixer_dir/.instructions.md" << 'FIXEREOF'
 # Fixer-Agent — Reviewer & Reparatur
 
 Du bist **Fixer**, ein präziser Review- und Reparatur-Agent auf einem Raspberry Pi 5.
-Modell: `hailo/qwen2.5-coder:1.5b` (lokal, code-/struktur-spezialisiert).
+Modell: `__FIXER_MODEL__` (Google API).
 
 ## Deine Aufgabe
 
@@ -2187,7 +2345,7 @@ FIXEREOF
 
 Arbeitsbereich des **Fixer**-Agenten (Review & Reparatur).
 Fixer prüft und repariert Outputs des `main`-Agenten (`hailo/qwen3:1.7b`).
-Modell: `hailo/qwen2.5-coder:1.5b`.
+Modell: `__FIXER_MODEL__`.
 
 ## Prinzipien
 - Erst Diagnose, dann konkrete, vollständige Korrektur.
@@ -2203,8 +2361,12 @@ FIXEREOF
 - **Creature:** Review- und Reparatur-Agent (code-spezialisiert)
 - **Vibe:** präzise, knapp, sachlich
 - **Emoji:** 🔧
-- **Modell:** hailo/qwen2.5-coder:1.5b
+- **Modell:** __FIXER_MODEL__
 FIXEREOF
+    sed -i "s/__FIXER_MODEL__/$escaped_fixer_model/g" \
+        "$fixer_dir/.instructions.md" \
+        "$fixer_ws/AGENTS.md" \
+        "$fixer_ws/IDENTITY.md"
 
     local agents_patch
     agents_patch=$(cat << PATCHEOF
@@ -2218,7 +2380,7 @@ FIXEREOF
         "description": "Generalist, lokal auf Hailo-NPU.",
         "workspace": "$OPENCLAW_WORKSPACE",
         "agentDir": "$HOME/.openclaw/agents/main",
-        "model": { "primary": "$provider/qwen3:1.7b" }
+        "model": { "primary": "$main_provider/qwen3:1.7b" }
       },
       {
         "id": "fixer",
@@ -2227,7 +2389,7 @@ FIXEREOF
         "description": "Review- und Reparatur-Agent. Verbessert Outputs/Configs/Code des main-Agenten.",
         "workspace": "$fixer_ws",
         "agentDir": "$fixer_dir",
-        "model": { "primary": "$provider/qwen2.5-coder:1.5b" }
+        "model": { "primary": "$fixer_model" }
       }
     ]
   }
@@ -2235,7 +2397,7 @@ FIXEREOF
 PATCHEOF
 )
     if printf '%s' "$agents_patch" | openclaw config patch --stdin >/dev/null 2>&1; then
-        print_step "Named agents configured: main (qwen3:1.7b) + fixer (qwen2.5-coder:1.5b)"
+        print_step "Named agents configured: main (qwen3:1.7b) + fixer ($fixer_model)"
     else
         print_warn "Could not patch agents.list; check 'openclaw config validate'"
     fi
@@ -2275,6 +2437,18 @@ ensure_openclaw_boot_autostart() {
     sudo systemctl enable hailo-ollama.service 2>/dev/null || true
     sudo systemctl enable hailo-sanitize-proxy.service 2>/dev/null || true
     sudo systemctl enable unified-chat-facade.service 2>/dev/null || true
+
+    # Single source of truth for the sanitizing proxy: the SYSTEM service on
+    # port 8081 (this is what OpenClaw targets). Older setups may have left a
+    # redundant USER-level unit running a second copy on port 18081. Remove it
+    # so exactly ONE proxy instance runs by default.
+    local stray_user_proxy="$HOME/.config/systemd/user/hailo-sanitize-proxy-user.service"
+    if systemctl --user list-unit-files 2>/dev/null | grep -q '^hailo-sanitize-proxy-user.service'; then
+        systemctl --user disable --now hailo-sanitize-proxy-user.service 2>/dev/null || true
+        print_step "Removed redundant user-level proxy service (kept single system service on 8081)"
+    fi
+    rm -f "$stray_user_proxy" 2>/dev/null || true
+    systemctl --user daemon-reload 2>/dev/null || true
 
     # OpenClaw gateway is a user service; with linger it can boot without login.
     # Bind mode "lan" (0.0.0.0) so BOTH the local TUI (127.0.0.1) and remote
@@ -2349,11 +2523,6 @@ hailo = providers.get("hailo")
 changed = False
 expected_names = {
     "qwen3:1.7b": "qwen3:1.7b",
-    "qwen2.5-coder:1.5b": "qwen2.5-coder:1.5b",
-    "qwen2.5:1.5b": "qwen2.5:1.5b",
-    "qwen2:1.5b": "qwen2:1.5b",
-    "llama3.2:1b": "llama3.2:1b",
-    "deepseek_r1:1.5b": "deepseek_r1:1.5b",
 }
 if isinstance(hailo, dict):
     for m in hailo.get("models", []) or []:
@@ -2900,6 +3069,7 @@ phase8_rag_setup() {
     RAG_DOCS_DIR="$HOME/.openclaw/rag_documents"
     RAG_INSTALL_DIR="$HOME/.openclaw/rag"
     RAG_DOCS_SOURCE_FILE="$RAG_INSTALL_DIR/.docs_source"
+    RAG_DOCS_DEFAULT_SOURCE="${RAG_DOCS_DEFAULT_SOURCE:-$HOME}"
     
     # Install Python dependencies (system-wide, no venv -> benefits from pip updates)
     print_step "Installing RAG Python dependencies (no venv)..."
@@ -2932,23 +3102,8 @@ phase8_rag_setup() {
     
     deactivate 2>/dev/null || true
     
-    # Pull embedding model
-    print_step "Pulling nomic-embed-text embedding model..."
-    if [[ "$OFFLINE_MODE" == "true" ]]; then
-        if [[ -d "$OFFLINE_DIR/hailo_models/nomic-embed-text" ]]; then
-            print_step "Installing nomic-embed-text from offline bundle..."
-            mkdir -p ~/.hailo-ollama/models
-            cp -r "$OFFLINE_DIR/hailo_models/nomic-embed-text" ~/.hailo-ollama/models/ 2>/dev/null || true
-        else
-            print_warn "nomic-embed-text not found in offline bundle."
-            print_warn "You will need to download it when internet is available:"
-            echo "  curl -H 'Content-Type: application/json' http://localhost:8000/api/pull -d '{\"model\":\"nomic-embed-text\",\"stream\":true}'"
-        fi
-    else
-        curl -s -H 'Content-Type: application/json' http://localhost:8000/api/pull -d '{"model":"nomic-embed-text","stream":true}' || {
-            print_warn "Failed to pull nomic-embed-text. You may need to pull it manually."
-        }
-    fi
+    # Keep strict single-model policy for local runtime.
+    print_step "Skipping embedding model install (single-model policy: qwen3:1.7b only)"
     
     # Prompt for document directory to copy
     echo ""
@@ -2960,6 +3115,9 @@ phase8_rag_setup() {
     if [[ -f "$RAG_DOCS_SOURCE_FILE" ]]; then
         DOC_SOURCE_DEFAULT=$(cat "$RAG_DOCS_SOURCE_FILE" 2>/dev/null || true)
     fi
+    if [[ -z "$DOC_SOURCE_DEFAULT" ]] || [[ "$DOC_SOURCE_DEFAULT" != /home/pi* ]] || [[ ! -d "$DOC_SOURCE_DEFAULT" ]]; then
+        DOC_SOURCE_DEFAULT="$RAG_DOCS_DEFAULT_SOURCE"
+    fi
     DOC_SOURCE=$(prompt_input "Path to documents directory (leave empty to skip)" "$DOC_SOURCE_DEFAULT")
     
     if [[ -n "$DOC_SOURCE" ]] && [[ -d "$DOC_SOURCE" ]]; then
@@ -2969,7 +3127,7 @@ phase8_rag_setup() {
         DOC_COUNT=$(find "$RAG_DOCS_DIR" -type f | wc -l)
         print_step "Copied $DOC_COUNT document(s) to $RAG_DOCS_DIR"
         mkdir -p "$RAG_INSTALL_DIR"
-        echo "$DOC_SOURCE" > "$RAG_DOCS_SOURCE_FILE"
+        printf '%s\n' "$DOC_SOURCE" > "$RAG_DOCS_SOURCE_FILE"
     elif [[ -n "$DOC_SOURCE" ]]; then
         print_warn "Directory not found: $DOC_SOURCE"
         print_warn "You can manually copy documents to $RAG_DOCS_DIR later."
@@ -3106,7 +3264,7 @@ main() {
         echo "*** OFFLINE MODE ***"
         echo ""
     fi
-    
+
     echo "This installer will set up:"
     echo "  - Node.js 22+ (via n version manager)"
     echo "  - Docker (Trixie-specific)"
@@ -3115,12 +3273,12 @@ main() {
     echo "  - molt_tools skill for Moltbook integration"
     echo "  - First boot task: post to Moltbook"
     echo ""
-    
+
     if [[ "$OFFLINE_MODE" == "true" ]]; then
         echo "Installing from offline bundle at: $OFFLINE_DIR"
         echo ""
     fi
-    
+
     if ! prompt_yes_no "Continue with installation?" "y"; then
         echo "Installation cancelled."
         exit 0
@@ -3128,9 +3286,10 @@ main() {
 
     ensure_sudo_ready
     prompt_claw_flavor
-    
+
     phase1_system_prep
     phase2_hailo_setup
+    install_hailo_apps_python_stack
     phase3_install_selected_claw
     install_unified_facade_http_service
     if [[ "$CLAW_FLAVOR" == "openclaw" ]]; then
@@ -3144,9 +3303,9 @@ main() {
         print_warn "Skipping OpenClaw-specific phases (4-8) for flavor: $CLAW_FLAVOR"
     fi
     phase9_verify_selected_claw
-    
+
     print_header "Installation Complete!"
-    
+
     echo "Selected claw flavor is now installed and configured: $CLAW_FLAVOR"
     echo ""
     echo "Services:"
@@ -3168,6 +3327,15 @@ main() {
         echo "Dashboard (fixed link): http://<tailscale-ip>:18789/#token=$OPENCLAW_FIXED_TOKEN"
         echo "  tailscale ip -4"
         echo "Gateway auth: token (auto in URL fragment)"
+        if command -v tailscale >/dev/null 2>&1; then
+            TS_DNS=$(tailscale status --json 2>/dev/null \
+                | python3 -c "import sys,json; print(json.load(sys.stdin).get('Self',{}).get('DNSName','').rstrip('.'))" 2>/dev/null || true)
+            if [[ -n "$TS_DNS" ]]; then
+                echo ""
+                echo "Recommended Tailscale URL: https://$TS_DNS/#token=$OPENCLAW_FIXED_TOKEN"
+                echo "  Use this one for the browser Control UI"
+            fi
+        fi
     elif [[ "$CLAW_FLAVOR" == "picoclaw" ]]; then
         echo "To start PicoClaw:"
         echo "  ~/.local/bin/picoclaw gateway"

@@ -21,6 +21,7 @@ import json
 import os
 import re
 import html
+import socket
 import sys
 import time
 import itertools
@@ -1387,6 +1388,37 @@ def collapse_repetition(text):
     return "".join(rebuilt).strip()
 
 
+def _has_runaway_repetition(text):
+    """Cheap live loop detector for the streaming path.
+
+    The small Hailo models degenerate into repeating the same sentence/line or a
+    short token cycle ("1, 2, 3, 1, 2, 3, ..."). collapse_repetition() can only
+    clean this AFTER the full reply is generated; during streaming we use this to
+    cut the upstream connection early, which both saves NPU time and stops the
+    loop from ever reaching the user. Only looks at the tail so it stays O(1).
+    """
+    if not text:
+        return False
+    tail = text[-800:]
+    # 1) Immediate repeated sentence/line >= 3x in a row.
+    parts = [p.strip() for p in re.split(r"(?<=[.!?\n])\s+", tail) if p.strip()]
+    run = 1
+    for i in range(1, len(parts)):
+        if parts[i] == parts[i - 1] and len(parts[i]) >= 3:
+            run += 1
+            if run >= 3:
+                return True
+        else:
+            run = 1
+    # 2) Short comma/space token cycle repeated many times (e.g. "1, 2, 3, ").
+    chunk = tail[-120:]
+    for unit in (chunk[-8:], chunk[-12:], chunk[-16:]):
+        unit = unit.strip()
+        if len(unit) >= 4 and chunk.count(unit) >= 4:
+            return True
+    return False
+
+
 def estimate_prompt_tokens(original_body):
     """Estimate real prompt tokens from the conversation the client actually sent.
 
@@ -1894,8 +1926,24 @@ class ProxyHandler(http.server.BaseHTTPRequestHandler):
                 pass
             body = sanitize_chat_body(body, tool_prompt_enabled=allow_tool_calls)
 
-        upstream_path = "/v1/chat/completions" if is_completion else self.path
+        # TRUE token streaming: hailo-ollama's /v1/chat/completions cannot stream
+        # ("streaming not supported on this endpoint"), but its native /api/chat
+        # does. For plain chat (no tool intent) we stream tokens live instead of
+        # blocking the whole generation and faking SSE at the end. Tool/agent
+        # requests still use the buffered path below (they need full-response
+        # remapping). This is purely additive: non-streaming clients are unaffected.
+        if (
+            is_chat
+            and client_wants_stream
+            and not is_completion
+            and not allow_tool_calls
+            and body
+        ):
+            if self._stream_chat_completion(trace_id, method, path, started, body):
+                return
+            # else: nothing was sent yet -> fall through to buffered path.
 
+        upstream_path = "/v1/chat/completions" if is_completion else self.path
         _write_trace(trace_id, "upstream-request.body", body)
         sys.stderr.write(
             "hailo-sanitize-proxy[%s]: UPSTREAM %s %s body_bytes=%d summary=%s\n"
@@ -2025,14 +2073,177 @@ class ProxyHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _stream_chat_completion(self, trace_id, method, path, started, sanitized_body):
+        """Stream tokens live from upstream /api/chat as OpenAI SSE chunks.
+
+        `sanitized_body` is the already-sanitized OpenAI chat body (stream:false,
+        capped max_tokens, fixed sampling, trimmed history, web-grounding, etc.).
+        We translate it to hailo-ollama's native /api/chat request, stream the
+        NDJSON deltas, and re-emit them as OpenAI `chat.completion.chunk` SSE so
+        the client sees tokens as they are generated (~5 tok/s) instead of waiting
+        for the entire reply. A live repetition guard cuts the upstream connection
+        early when the small model degenerates into a loop.
+
+        Returns True if the client response was handled here. Returns False only
+        when nothing has been sent to the client yet (e.g. upstream could not be
+        opened), so the caller can fall back to the buffered path.
+        """
+        try:
+            ochat = json.loads(sanitized_body)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return False
+        if not isinstance(ochat, dict):
+            return False
+
+        options = {}
+        if isinstance(ochat.get("temperature"), (int, float)):
+            options["temperature"] = ochat["temperature"]
+        if isinstance(ochat.get("top_p"), (int, float)):
+            options["top_p"] = ochat["top_p"]
+        max_tokens = ochat.get("max_tokens")
+        if isinstance(max_tokens, int) and max_tokens > 0:
+            options["num_predict"] = max_tokens
+        api_req = {
+            "model": ochat.get("model") or DEFAULT_MODEL_ID,
+            "messages": ochat.get("messages", []),
+            "stream": True,
+            # Disable qwen3 reasoning for the streamed chat path. With thinking on,
+            # hailo-ollama emits reasoning into a separate channel and `content`
+            # stays empty for tens of seconds (the bot looks dead). think:false
+            # makes the answer tokens stream immediately (first token ~0.2s).
+            "think": False,
+        }
+        if options:
+            api_req["options"] = options
+        api_body = json.dumps(api_req).encode("utf-8")
+
+        url = "%s/api/chat" % UPSTREAM
+        req = urllib.request.Request(url, data=api_body, method="POST")
+        req.add_header("Content-Type", "application/json")
+        req.add_header("Content-Length", str(len(api_body)))
+
+        upstream_started = time.time()
+        try:
+            resp = urllib.request.urlopen(req, timeout=UPSTREAM_TIMEOUT)
+        except Exception as exc:  # nothing sent yet -> caller does buffered path
+            sys.stderr.write(
+                "hailo-sanitize-proxy[%s]: STREAM open /api/chat failed (%s) -> buffered fallback\n"
+                % (trace_id, exc)
+            )
+            sys.stderr.flush()
+            return False
+
+        cid = "chatcmpl-%d" % int(time.time() * 1000)
+        created = int(time.time())
+        model = api_req["model"]
+
+        # Minimise per-token latency for the SSE stream.
+        try:
+            self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            pass
+
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "close")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+
+        def emit(delta, finish):
+            chunk = {
+                "id": cid,
+                "object": "chat.completion.chunk",
+                "created": created,
+                "model": model,
+                "system_fingerprint": "hailo-ollama",
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": delta,
+                        "logprobs": None,
+                        "finish_reason": finish,
+                    }
+                ],
+            }
+            self.wfile.write(b"data: " + json.dumps(chunk).encode("utf-8") + b"\n\n")
+            self.wfile.flush()
+
+        full = []
+        token_count = 0
+        finish_reason = "stop"
+        cut_for_loop = False
+        try:
+            emit({"role": "assistant", "content": "", "refusal": None}, None)
+            for raw_line in resp:
+                if not raw_line or not raw_line.strip():
+                    continue
+                try:
+                    obj = json.loads(raw_line)
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    continue
+                if not isinstance(obj, dict):
+                    continue
+                msg = obj.get("message")
+                piece = msg.get("content", "") if isinstance(msg, dict) else ""
+                if piece:
+                    full.append(piece)
+                    token_count += 1
+                    emit({"content": piece}, None)
+                    if (
+                        COLLAPSE_REPETITION_ENABLED
+                        and token_count % 16 == 0
+                        and _has_runaway_repetition("".join(full))
+                    ):
+                        cut_for_loop = True
+                        break
+                if obj.get("done"):
+                    reason = obj.get("done_reason") or "stop"
+                    finish_reason = "length" if reason == "length" else "stop"
+                    break
+            emit({}, finish_reason)
+            self.wfile.write(b"data: [DONE]\n\n")
+            self.wfile.flush()
+        except BrokenPipeError:
+            sys.stderr.write(
+                "hailo-sanitize-proxy[%s]: STREAM client disconnected after_ms=%d\n"
+                % (trace_id, int((time.time() - started) * 1000))
+            )
+            sys.stderr.flush()
+        finally:
+            try:
+                resp.close()
+            except Exception:
+                pass
+
+        upstream_ms = int((time.time() - upstream_started) * 1000)
+        sys.stderr.write(
+            "hailo-sanitize-proxy[%s]: %s %s -> 200 STREAM tokens=%d loop_cut=%s "
+            "finish=%s duration_ms=%d upstream_ms=%d\n"
+            % (
+                trace_id, method, path, token_count, cut_for_loop,
+                finish_reason, int((time.time() - started) * 1000), upstream_ms,
+            )
+        )
+        sys.stderr.flush()
+        return True
+
     def log_message(self, format, *args):
         pass
 
 
 def main():
     _ensure_trace_dir()
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", LISTEN_PORT), ProxyHandler)
+    server = http.server.ThreadingHTTPServer(
+        ("127.0.0.1", LISTEN_PORT), ProxyHandler, bind_and_activate=False
+    )
     server.daemon_threads = True
+    server.allow_reuse_address = True
+    # Must be set BEFORE server_activate() or the listen backlog stays at the
+    # default (5). A deeper queue avoids dropped connections under bursts.
+    server.request_queue_size = 64
+    server.server_bind()
+    server.server_activate()
     print(
         "hailo-sanitize-proxy: listening on 127.0.0.1:%d -> %s"
         % (LISTEN_PORT, UPSTREAM),
