@@ -36,6 +36,10 @@ lassen), `--print` (Units nur anzeigen) und `--uninstall` (Daten bleiben erhalte
 Die Datenbank liegt in `~/.local/share/xgelo/xgelo.sqlite`, die täglichen Sicherungen in
 `~/.local/share/xgelo/backups/` (siehe [Datensicherung](#datensicherung)).
 
+**Neue Version einspielen:** im Verzeichnis `xg-elo` `git pull` und danach noch einmal
+`./deploy/install.sh`. Das schreibt die Units neu, holt die aktuellen Daten, rechnet alles
+neu und startet die Webseite neu. Datenbank, Sicherungen und `xgelo.env` bleiben erhalten.
+
 Hängt die Aktualisierung (Understat nicht erreichbar oder Format geändert), zeigt jede
 Seite einen Hinweis „Daten nicht aktuell“. Das passiert, sobald Spiele seit über 36 Stunden
 ohne xG-Werte sind und der letzte erfolgreiche Abruf älter als 36 Stunden ist. Verlegte
