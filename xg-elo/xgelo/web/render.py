@@ -181,8 +181,20 @@ def empty_page(meta: dict) -> str:
 
 
 # --- pages ---------------------------------------------------------------------
-def ranking_page(conn, meta: dict, on: str | None) -> str:
+def ranking_page(conn, meta: dict, raw: str | None) -> str:
+    """Ranking on the day `raw` (?datum=). Invalid days and days outside the rated
+    period fall back to the nearest valid one, with a short note."""
     today = date.today().isoformat()
+    on, first, notice = queries.parse_day(raw), queries.first_data_date(conn), ""
+    if raw and raw.strip() and on is None:
+        notice = (f"„{h(raw.strip()[:40])}“ ist kein gültiges Datum (Format JJJJ-MM-TT). "
+                  "Gezeigt wird der aktuelle Stand.")
+    elif on and first and on < first:
+        notice = f"Die Wertung beginnt am {date_de(first, False)}. Gezeigt wird der Stand von diesem Tag."
+        on = first
+    elif on and on > today:
+        notice = "Für einen Tag in der Zukunft gibt es noch keine Rangliste. Gezeigt wird der aktuelle Stand."
+        on = None
     if not on:
         on = min(today, queries.last_data_date(conn))
     rows = queries.ranking(conn, on)
@@ -208,11 +220,12 @@ def ranking_page(conn, meta: dict, on: str | None) -> str:
     aside = ('<aside class="next"><h2>Nächste Spiele</h2><ul class="fixtures">' + "".join(fx)
              + '</ul><p><a href="/vorschau">Alle offenen Partien mit xG-Ergebnis-Wahrscheinlichkeiten →</a></p></aside>'
              if fx else '<aside class="next"><h2>Nächste Spiele</h2><p class="muted">Keine offenen Partien.</p></aside>')
-    hfa = meta.get("hfa")
+    hfa = queries.hfa_on(conn, on)
     body = f"""<section class="head"><h1>Bundesliga xG-Elo</h1>
 <p class="sub">Stand {date_de(on)} · Saison {season_label(season)} · Heimvorteil {num(hfa)} Elo-Punkte</p>
 <form class="inline" method="get" action="/"><label>Rangliste am <input type="date" name="datum" value="{h(on)}"
-min="{config.FIRST_SEASON}-07-01" max="{today}"></label><button>Anzeigen</button></form></section>
+min="{first or today}" max="{today}"></label><button>Anzeigen</button></form></section>
+{f'<p class="info">{notice}</p>' if notice else ""}
 <div class="cols">{table}{aside}</div>
 <p class="note">Elo wie bei ClubElo – aber jedes Spiel zählt mit seinem auf ganze Zahlen gerundeten
 xG-Ergebnis statt mit den echten Toren. <a href="/system">So funktioniert das System</a>.</p>"""

@@ -1,6 +1,7 @@
 """Read-only database queries used by the pages and the CSV API."""
 
 import json
+import re
 import sqlite3
 from datetime import date, datetime, timedelta, timezone
 
@@ -19,6 +20,22 @@ def seasons(conn) -> list[int]:
 def last_data_date(conn) -> str:
     row = conn.execute("SELECT MAX(date) FROM team_history").fetchone()
     return row[0] or date.today().isoformat()
+
+
+def first_data_date(conn) -> str | None:
+    return conn.execute("SELECT MIN(date) FROM team_history").fetchone()[0]
+
+
+def parse_day(text: str | None) -> str | None:
+    """'2020-1-5' or '2020-01-05' -> '2020-01-05'; None for anything that is not a
+    real calendar day."""
+    m = re.fullmatch(r"\s*(\d{4})-(\d{1,2})-(\d{1,2})\s*", text or "")
+    if not m:
+        return None
+    try:
+        return date(*map(int, m.groups())).isoformat()
+    except ValueError:
+        return None
 
 
 def team_names(conn) -> dict[str, dict]:
@@ -204,6 +221,13 @@ def transitions(conn) -> list[dict]:
         d["relegated_name"] = names[d["relegated"]]["name"] if d["relegated"] else None
         out.append(d)
     return out
+
+
+def hfa_on(conn, day: str) -> float:
+    """Home field advantage in force at the end of `day`."""
+    row = conn.execute("SELECT hfa FROM hfa_history WHERE date <= ? ORDER BY date DESC LIMIT 1",
+                       (day,)).fetchone()
+    return row[0] if row else config.HFA_START
 
 
 def hfa_history(conn) -> list[tuple[str, float]]:

@@ -198,6 +198,24 @@ class PagesTest(unittest.TestCase):
         text = get('/?datum=2015-03-01"><script>alert(1)</script>')[2].decode()
         self.assertNotIn("<script>alert(1)</script>", text)
 
+    def test_ranking_date_is_checked(self):
+        for raw in ("garbage", "2020-13-01", "2021-02-29", "%3Ci%3Ex"):
+            status, _, body = get("/?datum=" + raw)
+            self.assertEqual(status, 200, raw)
+            self.assertIn("kein gültiges Datum", body.decode(), raw)
+        self.assertIn("„&lt;i&gt;x“", body.decode())   # the input is shown escaped
+        text = get("/?datum=1999-01-01")[2].decode()
+        self.assertIn("Die Wertung beginnt am", text)
+        self.assertIn("Heimvorteil 50 Elo-Punkte", text)   # the HFA of that day, not today's
+        self.assertIn('<table class="rank">', text)   # a ranking, not the empty-database page
+        self.assertIn("in der Zukunft", get("/?datum=2999-12-31")[2].decode())
+        text = get("/?datum=2015-3-1")[2].decode()     # single-digit month and day are fine
+        self.assertIn('value="2015-03-01"', text)
+        self.assertNotIn('class="info"', text)
+        for p in ("/api/rangliste.csv?datum=garbage", "/api/2020-02-30"):
+            self.assertEqual(get(p)[0], 400, p)
+        self.assertEqual(get("/api/rangliste.csv?datum=2015-3-1")[0], 200)
+
     def test_static_links_follow_the_file_contents(self):
         import hashlib
         from pathlib import Path

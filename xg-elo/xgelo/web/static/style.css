@@ -125,6 +125,10 @@ footer a { color: inherit; }
   margin: 0 0 16px; padding: 10px 12px; border-radius: 8px; font-size: 14px;
   background: var(--warn-bg); color: var(--warn-ink); border: 1px solid var(--warn-rule);
 }
+.info {
+  margin: 0 0 12px; padding: 8px 12px; border-radius: 8px; font-size: 14px;
+  background: var(--bg-2); color: var(--ink); border: 1px solid var(--hair);
+}
 
 /* --- page head, forms ----------------------------------------------------- */
 .head { margin-bottom: 8px; }

@@ -144,7 +144,11 @@ class Handler(BaseHTTPRequestHandler):
                               ensure_ascii=False)
             return self.send(200, body.encode("utf-8"), "application/json; charset=utf-8")
         if rest in ("rangliste.csv",) or re.fullmatch(r"\d{4}-\d{2}-\d{2}", rest):
-            on = rest if rest[0].isdigit() else q.get("datum") or date.today().isoformat()
+            raw = rest if rest[0].isdigit() else q.get("datum")
+            on = queries.parse_day(raw) if raw else date.today().isoformat()
+            if on is None:
+                return self.send(400, "Ungültiges Datum, erwartet wird JJJJ-MM-TT.\n".encode("utf-8"),
+                                 "text/plain; charset=utf-8")
             rows = queries.ranking(conn, on)
             return self.send(200, _csv([[r["rank"], r["name"], "GER", 1, _r(r["elo"]), r["since"], r["until"]]
                                         for r in rows], ["Rank", "Club", "Country", "Level", "Elo", "From", "To"]),
