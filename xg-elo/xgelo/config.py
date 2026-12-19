@@ -34,6 +34,7 @@ HFA_START = float(os.environ.get("XGELO_HFA_START", "50"))
 # Understat covers the Bundesliga from 2014/15. The seasons before 2020 act as
 # burn-in so that ratings are already settled when the period of interest starts.
 FIRST_SEASON = int(os.environ.get("XGELO_FIRST_SEASON", "2014"))
+UNDERSTAT_FIRST_SEASON = 2014   # nothing earlier is fetched or expected
 DISPLAY_FROM_SEASON = int(os.environ.get("XGELO_DISPLAY_FROM", "2019"))
 
 # Rounded xG goals above this value are folded into it for the histogram.

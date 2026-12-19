@@ -148,6 +148,12 @@ def page(title: str, body: str, active: str, meta: dict) -> str:
                  f'{date_de(fresh["overdue_since"][:10], False)} noch ohne xG-Werte, letzter erfolgreicher Abruf '
                  f'{date_de(last[:10], False) if last else "nie"}. Auf dem Pi prüfen: '
                  '<code>journalctl -u xgelo-update -n 30</code></div>')
+    if fresh.get("missing"):
+        one = len(fresh["missing"]) == 1
+        warn += (f'<div class="warn"><b>Daten unvollständig:</b> {"Die Saison" if one else "Die Saisons"} '
+                 f'{queries.season_list(fresh["missing"])} {"fehlt" if one else "fehlen"} in der Datenbank. '
+                 'Das nächste Update lädt sie nach, sofort mit '
+                 '<code>sudo systemctl start xgelo-update</code>.</div>')
     if meta.get("warnings"):
         warn += ('<div class="warn"><b>Hinweis:</b> ' + "<br>".join(h(w) for w in meta["warnings"][:4])
                 + (" …" if len(meta["warnings"]) > 4 else "") + "</div>")

@@ -3,10 +3,11 @@
 import argparse
 import os
 import sys
+from contextlib import closing
 from datetime import date, datetime, timezone
 
 from . import config, db, engine
-from .sources import season_of, store_matches
+from .sources import missing_seasons, season_of, store_matches
 
 
 def _seasons_arg(text: str) -> list[int]:
@@ -21,8 +22,8 @@ def current_season() -> int:
 
 
 def cmd_init(args) -> int:
-    conn = db.connect(args.db)
-    db.init(conn)
+    with closing(db.connect(args.db)) as conn:
+        db.init(conn)
     print(f"Datenbank bereit: {args.db}")
     return 0
 
@@ -51,9 +52,22 @@ def _fetch_second_division(conn, log) -> None:
         log(f"OpenLigaDB 2. Liga {prev}/{(prev + 1) % 100:02d}: {len(names)} Vereine")
 
 
+def update_seasons(conn, now: int, month: int) -> list[int]:
+    """Seasons for a normal update run: the current one first (in July/August also
+    the previous one, for late corrections), then every season without a single
+    match yet. A first import that broke off therefore completes itself on the
+    next runs, and an old gap can never block the current season."""
+    recent = [now, now - 1] if month in (7, 8) else [now]
+    return recent + [s for s in missing_seasons(conn, now) if s not in recent]
+
+
 def cmd_update(args) -> int:
+    with closing(db.connect(args.db)) as conn:
+        return _update(conn, args)
+
+
+def _update(conn, args) -> int:
     from .sources import understat
-    conn = db.connect(args.db)
     db.init(conn)
     now = current_season()
     if args.seasons:
@@ -61,8 +75,7 @@ def cmd_update(args) -> int:
     elif args.all or not conn.execute("SELECT 1 FROM matches LIMIT 1").fetchone():
         seasons = list(range(config.FIRST_SEASON, now + 1))
     else:
-        # Normal run: current season; in July/August also the previous one (late corrections).
-        seasons = [now - 1, now] if date.today().month in (7, 8) else [now]
+        seasons = update_seasons(conn, now, date.today().month)
     rows, failed = understat.import_seasons(seasons)
     if not rows:
         print("Keine Daten von Understat erhalten – Datenbank unverändert. Netzwerk/Erreichbarkeit von "
@@ -77,7 +90,8 @@ def cmd_update(args) -> int:
     _fetch_second_division(conn, print)
     engine.compute(conn)
     if failed:
-        print("Nicht geladen: " + ", ".join(f"{s}/{(s + 1) % 100:02d}" for s in failed), file=sys.stderr)
+        print("Nicht geladen: " + ", ".join(f"{s}/{(s + 1) % 100:02d}" for s in failed)
+              + " – fehlende Saisons holt der nächste Lauf nach.", file=sys.stderr)
         return 1
     return 0
 
@@ -112,15 +126,16 @@ def cmd_probe(args) -> int:
 
 def cmd_import_csv(args) -> int:
     from .sources import csvsource
-    conn = db.connect(args.db)
-    db.init(conn)
     with open(args.file, encoding="utf-8-sig") as fh:
         rows = csvsource.parse_csv(fh.read(), source=args.source)
-    with db.transaction(conn):
-        stats = store_matches(conn, rows)
-    print(f"CSV-Import: {stats['inserted']} neu, {stats['updated']} geändert, {stats['unchanged']} unverändert")
-    if not args.no_compute:
-        engine.compute(conn)
+    with closing(db.connect(args.db)) as conn:
+        db.init(conn)
+        with db.transaction(conn):
+            stats = store_matches(conn, rows)
+        print(f"CSV-Import: {stats['inserted']} neu, {stats['updated']} geändert, "
+              f"{stats['unchanged']} unverändert")
+        if not args.no_compute:
+            engine.compute(conn)
     return 0
 
 
@@ -160,9 +175,9 @@ def cmd_export(args) -> int:
 
 
 def cmd_compute(args) -> int:
-    conn = db.connect(args.db)
-    db.init(conn)
-    engine.compute(conn)
+    with closing(db.connect(args.db)) as conn:
+        db.init(conn)
+        engine.compute(conn)
     return 0
 
 
@@ -180,13 +195,16 @@ def _status(conn, path) -> int:
     print(f"Spiele: {n[0]} gesamt, {n[1] or 0} mit xG")
     for key in ("imported_at", "computed_at", "hfa", "iterations"):
         print(f"{key}: {db.get_meta(conn, key)}")
-    for w in db.get_meta(conn, "warnings", []) or []:
-        print("WARNUNG:", w)
     from .web import queries
     fresh = queries.freshness(conn)
+    if fresh["missing"]:   # first: the cause of most other warnings in that case
+        print(f"WARNUNG: Es fehlen Saisons: {queries.season_list(fresh['missing'])} – das nächste "
+              "Update lädt sie nach.")
     if fresh["stale"]:
         print(f"WARNUNG: Daten nicht aktuell – {fresh['overdue']} Spiele seit {fresh['overdue_since'][:10]} "
               f"ohne xG, letzter erfolgreicher Abruf: {fresh['imported_at'] or 'nie'}")
+    for w in db.get_meta(conn, "warnings", []) or []:
+        print("WARNUNG:", w)
     rep = queries.forecast_report(conn)
     if rep:
         t = rep["total"]
@@ -201,9 +219,10 @@ def _status(conn, path) -> int:
 
 def cmd_teams(args) -> int:
     """Canonical club keys (needed for promotions.local.json)."""
-    conn = db.connect(args.db, readonly=True)
-    for r in conn.execute("SELECT t.key, t.name, MIN(s.season), MAX(s.season) FROM teams t "
-                          "LEFT JOIN team_seasons s ON s.team = t.key GROUP BY t.key ORDER BY t.name"):
+    with closing(db.connect(args.db, readonly=True)) as conn:
+        rows = conn.execute("SELECT t.key, t.name, MIN(s.season), MAX(s.season) FROM teams t "
+                            "LEFT JOIN team_seasons s ON s.team = t.key GROUP BY t.key ORDER BY t.name").fetchall()
+    for r in rows:
         span = f"{r[2]}/{(r[2] + 1) % 100:02d} – {r[3]}/{(r[3] + 1) % 100:02d}" if r[2] is not None else "–"
         print(f"{r[0]:<28} {r[1]:<28} {span}")
     return 0

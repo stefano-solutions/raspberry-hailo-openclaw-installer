@@ -5,7 +5,7 @@ import sqlite3
 from datetime import date, datetime, timedelta, timezone
 
 from .. import config, db, evaluate
-from ..sources import season_of
+from ..sources import missing_seasons, season_of
 
 
 def _season_label(s: int) -> str:
@@ -258,7 +258,8 @@ def freshness(conn, now: datetime | None = None) -> dict:
     """Played-by-now matches still without xG, and whether the updates look stuck:
     such matches exist and the last successful import is older than
     config.STALE_IMPORT_HOURS. Postponed games alone do not count as stuck while
-    imports keep succeeding."""
+    imports keep succeeding. `missing` lists past seasons without any match (a
+    first import that broke off); the next update fetches them."""
     now = now or datetime.now(timezone.utc)
     cutoff = (now - timedelta(hours=config.OVERDUE_HOURS)).strftime("%Y-%m-%d %H:%M:%S")
     n, since = conn.execute("SELECT COUNT(*), MIN(kickoff) FROM matches WHERE is_result = 0 AND kickoff < ?",
@@ -266,7 +267,27 @@ def freshness(conn, now: datetime | None = None) -> dict:
     imported = db.get_meta(conn, "imported_at")
     last = _utc(imported)
     stale = bool(n) and (last is None or now - last > timedelta(hours=config.STALE_IMPORT_HOURS))
-    return {"overdue": n, "overdue_since": since, "imported_at": imported, "stale": stale}
+    missing = missing_seasons(conn, season_of(now.strftime("%Y-%m-%d")))
+    return {"overdue": n, "overdue_since": since, "imported_at": imported, "stale": stale,
+            "missing": missing}
+
+
+def season_list(seasons: list[int]) -> str:
+    """'2015/16', '2015/16 und 2017/18', '2017/18 bis 2025/26': runs of three or
+    more seasons are shortened."""
+    runs: list[list[int]] = []
+    for s in sorted(seasons):
+        if runs and s == runs[-1][-1] + 1:
+            runs[-1].append(s)
+        else:
+            runs.append([s])
+    items: list[str] = []
+    for run in runs:
+        if len(run) >= 3:
+            items.append(f"{_season_label(run[0])} bis {_season_label(run[-1])}")
+        else:
+            items += [_season_label(s) for s in run]
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " und " + items[-1]
 
 
 def forecast_report(conn) -> dict | None:

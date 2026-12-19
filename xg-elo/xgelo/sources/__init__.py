@@ -4,7 +4,7 @@ import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from .. import teams
+from .. import config, teams
 
 
 @dataclass
@@ -26,6 +26,14 @@ def season_of(kickoff: str) -> int:
     """Bundesliga seasons run from July to June: 2021-03-01 belongs to 2020/21."""
     year, month = int(kickoff[:4]), int(kickoff[5:7])
     return year if month >= 7 else year - 1
+
+
+def missing_seasons(conn, current: int) -> list[int]:
+    """Seasons before `current` without a single match, from the first season with
+    xG on Understat on: what a first import that broke off left out."""
+    have = {row[0] for row in conn.execute("SELECT DISTINCT season FROM matches")}
+    first = max(config.FIRST_SEASON, config.UNDERSTAT_FIRST_SEASON)
+    return [s for s in range(first, current) if s not in have]
 
 
 def _register_team(conn, source_name: str) -> str:

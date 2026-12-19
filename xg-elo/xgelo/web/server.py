@@ -139,7 +139,8 @@ class Handler(BaseHTTPRequestHandler):
             fresh = meta.get("freshness") or {}
             body = json.dumps({**{k: meta.get(k) for k in ("computed_at", "imported_at", "hfa", "warnings",
                                                             "iterations", "seasons")},
-                               "overdue_matches": fresh.get("overdue"), "stale": fresh.get("stale")},
+                               "overdue_matches": fresh.get("overdue"), "stale": fresh.get("stale"),
+                               "missing_seasons": fresh.get("missing", [])},
                               ensure_ascii=False)
             return self.send(200, body.encode("utf-8"), "application/json; charset=utf-8")
         if rest in ("rangliste.csv",) or re.fullmatch(r"\d{4}-\d{2}-\d{2}", rest):

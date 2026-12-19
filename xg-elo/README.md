@@ -82,7 +82,7 @@ Die Diagramme werden auf dem Server als SVG erzeugt. Ein kleines Skript zeigt be
 | `/api/duelle.csv` | Jeder gegen jeden: alle Paarungen mit 1-X-2 und `R:0-0` … `R:X-X` |
 | `/api/spiele.csv?saison=2024` | Spiele mit xG, xG-Ergebnis, Elo, HFA, 1X2, `R:0-0` … `R:X-X`, ΔElo |
 | `/api/vorschau.csv`, `/api/Fixtures` | Offene Partien mit 1X2 und `R:0-0` … `R:X-X` |
-| `/api/status.json` | Zeitpunkt von Berechnung und letztem Abruf, HFA, Hinweise, `stale`/`overdue_matches` (Aktualität) |
+| `/api/status.json` | Zeitpunkt von Berechnung und letztem Abruf, HFA, Hinweise, `stale`/`overdue_matches` (Aktualität), `missing_seasons` (noch nicht geladene Saisons) |
 
 ## Methodik
 
@@ -164,7 +164,14 @@ ausführen.
   Bundesliga-Spiele ab 2014/15, offene Partien inklusive. Abruf über
   `getLeagueData/Bundesliga/<Saison>`. Das ältere Seitenformat (`datesData`) wird als
   Rückfallebene ebenfalls gelesen. Pro Lauf werden die aktuelle Saison und im
-  Juli/August zusätzlich die vorige geholt.
+  Juli/August zusätzlich die vorige geholt, außerdem jede Saison seit 2014/15, von der
+  noch kein Spiel in der Datenbank steht. Bricht der erste Import ab, holt der nächste
+  Lauf den Rest von selbst nach. Bis dahin zeigt jede Seite den Hinweis „Daten
+  unvollständig“ mit den fehlenden Saisons.
+  Zwischen zwei Saisons wartet der Abruf 1,5 Sekunden. Bittet Understat um eine Pause
+  (HTTP 429 oder 503), wartet er die verlangte Zeit, wenn sie höchstens zwei Minuten
+  beträgt, und versucht es erneut. Bleibt Understat dabei, verschiebt er die übrigen
+  Saisons auf den nächsten Lauf.
 * **OpenLigaDB** (api.openligadb.de) liefert nur die 2.-Liga-Abschlusstabelle für
   Saisonwechsel, die nicht kuratiert sind.
 * **CSV-Import** ist für jede andere xG-Quelle gedacht:
@@ -194,8 +201,9 @@ python3 -m xgelo export [DATEI]              alle Spiele als CSV im Format von i
 ```
 
 `probe` gibt 1 zurück, wenn Vereinsnamen unbekannt sind (dann `xgelo/teams.py` ergänzen).
-`update` gibt 0 zurück, wenn alles geklappt hat. Bei 1 fehlten einzelne Saisons, bei 2
-kam gar nichts an, und die Datenbank bleibt dann unverändert.
+`update` gibt 0 zurück, wenn alles geklappt hat. Bei 1 fehlten einzelne Saisons (der
+nächste Lauf holt sie nach), bei 2 kam gar nichts an, und die Datenbank bleibt dann
+unverändert.
 
 ## Datensicherung
 
@@ -243,7 +251,7 @@ Umgebungsvariablen. Für die Dienste trägt man sie in `~/.local/share/xgelo/xge
 ## Entwicklung
 
 ```bash
-python3 -m unittest discover -s tests -t .     # 88 Tests, wenige Sekunden
+python3 -m unittest discover -s tests -t .     # 109 Tests, wenige Sekunden
 ```
 
 Die Tests nutzen **synthetische** Saisons (`tests/synthetic.py`). Die Vereine je Saison
@@ -255,6 +263,9 @@ sind echt, die xG-Werte zufällig. Damit sind geprüft:
 * Nullsumme je Spiel, HFA-Tagesupdate und Elo-Übernahme bei Auf- und Abstieg (kuratiert,
   OpenLigaDB-Reihenfolge, unbestätigt).
 * Alle Seiten und CSV-Schnittstellen, gzip und eine leere Datenbank.
+* Der Abruf gegen einen lokalen Testserver: Wiederholungen, `Retry-After`, defekte
+  Antworten, kein Ausweichen auf die Seite, solange Understat bremst, und ein `update`,
+  dessen erster Import abbricht und beim nächsten Lauf vollständig wird.
 
 Zusätzlich lief der Understat-Parser gegen echte, mitgeschnittene Understat-Antworten
 (Premier League 2020/21, aus den Testdaten des Open-Source-Pakets `understatapi`), und

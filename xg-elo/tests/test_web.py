@@ -273,6 +273,36 @@ class ApiTest(unittest.TestCase):
         self.assertIsNotNone(data["computed_at"])
         # the synthetic 2016/17 games from matchday 31 on lie in the past without xG and were never imported
         self.assertEqual((data["overdue_matches"], data["stale"]), (36, True))
+        self.assertEqual(data["missing_seasons"], self.since_2017())
+
+    @staticmethod
+    def since_2017():
+        """Seasons after the synthetic 2016/17 up to (excluding) the current one."""
+        from datetime import date
+        from xgelo.sources import season_of
+        return list(range(2017, season_of(date.today().isoformat())))
+
+    def test_missing_seasons(self):
+        from datetime import datetime, timezone
+        from xgelo import db
+        from xgelo.web import queries
+        conn = db.connect(SRV.RequestHandlerClass.db_path, readonly=True)
+        try:
+            at = lambda y, m: datetime(y, m, 1, tzinfo=timezone.utc)   # noqa: E731
+            self.assertEqual(queries.freshness(conn, at(2017, 3))["missing"], [])   # 2016/17 running
+            self.assertEqual(queries.freshness(conn, at(2017, 8))["missing"], [])   # 2017/18 just begun
+            self.assertEqual(queries.freshness(conn, at(2019, 3))["missing"], [2017])
+        finally:
+            conn.close()
+        text = get("/")[2].decode()
+        self.assertIn("Daten unvollständig", text)
+        self.assertIn("Die Saisons " + queries.season_list(self.since_2017()) + " fehlen", text)
+
+    def test_season_list(self):
+        from xgelo.web.queries import season_list
+        self.assertEqual(season_list([2015]), "2015/16")
+        self.assertEqual(season_list([2016, 2015]), "2015/16 und 2016/17")
+        self.assertEqual(season_list([2014, 2016, 2017, 2018, 2021]), "2014/15, 2016/17 bis 2018/19 und 2021/22")
 
 
 class EmptyDatabaseTest(unittest.TestCase):

@@ -46,6 +46,12 @@ class UnderstatTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             understat.parse_embedded_dates("<html>nothing here</html>")
 
+    def test_unexpected_shape_raises_runtime_error(self):
+        # RuntimeError: the update logs the season as failed, probe ends without a traceback
+        for raw in ({"dates": RAW}, ["14001"], None):
+            with self.subTest(raw=raw), self.assertRaises(RuntimeError):
+                understat.parse_matches(raw, 2020)
+
 
 class ProbeCommandTest(unittest.TestCase):
     def run_probe(self, raw):
