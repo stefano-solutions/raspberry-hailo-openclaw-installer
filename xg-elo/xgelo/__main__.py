@@ -1,6 +1,7 @@
 """Command line: python3 -m xgelo <command>"""
 
 import argparse
+import os
 import sys
 from datetime import date, datetime, timezone
 
@@ -123,6 +124,41 @@ def cmd_import_csv(args) -> int:
     return 0
 
 
+def cmd_backup(args) -> int:
+    from . import backup
+    path = backup.snapshot(args.db, args.dir or config.BACKUP_DIR, args.keep)
+    if path is None:
+        print(f"Keine Datenbank unter {args.db} – nichts zu sichern.")
+        return 0
+    count = len(list(path.parent.glob(backup.PATTERN)))
+    print(f"Sicherung: {path} ({path.stat().st_size // 1024} kB), {count} tägliche Sicherung(en) vorhanden")
+    return 0
+
+
+def cmd_restore(args) -> int:
+    from . import backup
+    count, safety = backup.restore(args.db, args.file, config.BACKUP_DIR)
+    if safety:
+        print(f"Bisheriger Stand gesichert: {safety}")
+    print(f"Wiederhergestellt: {count} Spiele mit xG aus {args.file}")
+    return 0
+
+
+def cmd_export(args) -> int:
+    from . import backup
+    conn = db.connect(args.db, readonly=True)
+    try:
+        if args.file in (None, "-"):
+            n = backup.export_csv(conn, sys.stdout)
+        else:
+            with open(args.file, "w", encoding="utf-8", newline="") as fh:
+                n = backup.export_csv(conn, fh)
+    finally:
+        conn.close()
+    print(f"Export: {n} Spiele" + (f" nach {args.file}" if args.file not in (None, "-") else ""), file=sys.stderr)
+    return 0
+
+
 def cmd_compute(args) -> int:
     conn = db.connect(args.db)
     db.init(conn)
@@ -196,6 +232,16 @@ def main(argv=None) -> int:
     c.add_argument("--no-compute", action="store_true")
     c.set_defaults(fn=cmd_import_csv)
     sub.add_parser("compute", help="Ratings neu berechnen").set_defaults(fn=cmd_compute)
+    b = sub.add_parser("backup", help="Sicherung der Datenbank (eine pro Tag)")
+    b.add_argument("--dir", help=f"Zielverzeichnis, Standard: {config.BACKUP_DIR}")
+    b.add_argument("--keep", type=int, default=config.BACKUP_KEEP, help="so viele Tage aufheben")
+    b.set_defaults(fn=cmd_backup)
+    r = sub.add_parser("restore", help="Datenbank aus einer Sicherung wiederherstellen")
+    r.add_argument("file")
+    r.set_defaults(fn=cmd_restore)
+    e = sub.add_parser("export", help="alle Spiele als CSV (Format von import-csv)")
+    e.add_argument("file", nargs="?", help="Zieldatei, ohne Angabe: Standardausgabe")
+    e.set_defaults(fn=cmd_export)
     sub.add_parser("status", help="Kurzer Überblick").set_defaults(fn=cmd_status)
     sub.add_parser("teams", help="Vereins-Schlüssel auflisten").set_defaults(fn=cmd_teams)
     s = sub.add_parser("serve", help="Webseite starten")
@@ -208,6 +254,9 @@ def main(argv=None) -> int:
     except RuntimeError as exc:  # expected failures (no data, unreachable source): no traceback
         print(f"Fehler: {exc}", file=sys.stderr)
         return 2
+    except BrokenPipeError:  # output piped into head & co.: stop quietly
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 1
 
 
 if __name__ == "__main__":

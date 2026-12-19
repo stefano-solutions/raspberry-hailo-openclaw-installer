@@ -66,6 +66,8 @@ DB_PATH = Path(os.environ.get("XGELO_DB", DATA_DIR / "xgelo.sqlite"))
 PACKAGE_DATA = Path(__file__).resolve().parent.parent / "data"
 PROMOTIONS_FILE = PACKAGE_DATA / "promotions.json"
 PROMOTIONS_LOCAL_FILE = DATA_DIR / "promotions.local.json"
+BACKUP_DIR = Path(os.environ.get("XGELO_BACKUP_DIR", DATA_DIR / "backups"))
+BACKUP_KEEP = int(os.environ.get("XGELO_BACKUP_KEEP", "14"))   # daily snapshots
 
 # Freshness check: a match counts as overdue when it kicked off this long ago and
 # still has no xG; updates count as stuck when such matches exist and the last

@@ -28,12 +28,13 @@ Danach ist die Seite unter `http://<pi-adresse>:8780/` erreichbar.
 | Unit | Aufgabe |
 |---|---|
 | `xgelo.service` | Webseite (`python3 -m xgelo serve`) |
-| `xgelo-update.service` | xG von Understat holen und alles neu berechnen |
+| `xgelo-update.service` | Sicherung der Datenbank, dann xG von Understat holen und alles neu berechnen |
 | `xgelo-update.timer` | startet das Update täglich um 07:20 und 23:40 |
 
 Weitere Optionen: `--no-import` (ohne ersten Import), `--check` (vorher Tests laufen
 lassen), `--print` (Units nur anzeigen) und `--uninstall` (Daten bleiben erhalten).
-Die Datenbank liegt in `~/.local/share/xgelo/xgelo.sqlite`.
+Die Datenbank liegt in `~/.local/share/xgelo/xgelo.sqlite`, die täglichen Sicherungen in
+`~/.local/share/xgelo/backups/` (siehe [Datensicherung](#datensicherung)).
 
 Hängt die Aktualisierung (Understat nicht erreichbar oder Format geändert), zeigt jede
 Seite einen Hinweis „Daten nicht aktuell“. Das passiert, sobald Spiele seit über 36 Stunden
@@ -164,8 +165,9 @@ ausführen.
   Saisonwechsel, die nicht kuratiert sind.
 * **CSV-Import** ist für jede andere xG-Quelle gedacht:
   `python3 -m xgelo import-csv datei.csv`. Spalten: `date` (oder `kickoff`), `home`,
-  `away`, `xg_home`, `xg_away`, optional `season`, `goals_home`, `goals_away`, `id`.
-  Trenner `,` oder `;`, Dezimalkomma ist erlaubt.
+  `away`, `xg_home`, `xg_away`, optional `season`, `goals_home`, `goals_away`, `id`,
+  `is_result`, `source`. Trenner `,` oder `;`, Dezimalkomma ist erlaubt. Eine `id` mit
+  Quellen-Präfix (`us:14090`, wie sie `export` schreibt) wird unverändert übernommen.
 
 Vereinsnamen aller Quellen werden auf einheitliche deutsche Namen abgebildet
 (`xgelo/teams.py`). Unbekannte Namen erscheinen 1:1 und werden beim Import gemeldet.
@@ -182,11 +184,40 @@ python3 -m xgelo probe [--season 2025]       Understat testen, ohne zu speichern
 python3 -m xgelo status                      Überblick, Aktualität, Prognosegüte und Top 10
 python3 -m xgelo teams                       Vereinsschlüssel
 python3 -m xgelo serve [--host H] [--port P]
+python3 -m xgelo backup [--dir D] [--keep 14] Sicherung der Datenbank (eine pro Tag)
+python3 -m xgelo restore DATEI               Datenbank aus einer Sicherung wiederherstellen
+python3 -m xgelo export [DATEI]              alle Spiele als CSV im Format von import-csv
 ```
 
 `probe` gibt 1 zurück, wenn Vereinsnamen unbekannt sind (dann `xgelo/teams.py` ergänzen).
 `update` gibt 0 zurück, wenn alles geklappt hat. Bei 1 fehlten einzelne Saisons, bei 2
 kam gar nichts an, und die Datenbank bleibt dann unverändert.
+
+## Datensicherung
+
+Unersetzlich sind nur die xG-Werte der Spiele, denn eine Quelle kann sich ändern oder
+verschwinden. Alles andere rechnet `compute` jederzeit neu aus.
+
+* **Automatisch:** Vor jedem Update sichert `xgelo-update.service` die Datenbank nach
+  `~/.local/share/xgelo/backups/xgelo-JJJJ-MM-TT.sqlite`. Pro Tag gibt es eine Datei, die
+  letzten 14 Tage bleiben erhalten. Die Sicherung nutzt die Online-Backup-Funktion von
+  SQLite und ist deshalb auch bei laufender Webseite konsistent. Eine fehlgeschlagene
+  Sicherung hält das Update nicht auf.
+* **Wiederherstellen:** `python3 -m xgelo restore ~/.local/share/xgelo/backups/xgelo-2026-12-18.sqlite`.
+  Der bisherige Stand wird vorher als `xgelo-vor-wiederherstellung-….sqlite` abgelegt
+  und nie automatisch gelöscht. Die Webseite darf dabei weiterlaufen.
+* **Export:** `python3 -m xgelo export spiele.csv` schreibt alle Spiele mit Kennung und
+  Quelle. `python3 -m xgelo import-csv spiele.csv` stellt genau diese Zeilen in jeder,
+  auch einer neuen, Datenbank wieder her. Ein späterer Understat-Abruf setzt dann auf
+  denselben Zeilen auf.
+* **Auf ein anderes Gerät** (USB-Stick, NAS): `XGELO_BACKUP_DIR` in `xgelo.env` setzen.
+  Wegen der Härtung der Dienste darf `xgelo-update.service` dort erst schreiben, wenn
+  man es freigibt: `sudo systemctl edit xgelo-update.service` öffnen und eintragen
+
+  ```ini
+  [Service]
+  ReadWritePaths=/media/usb/xgelo-backups
+  ```
 
 ## Einstellungen
 
@@ -202,11 +233,13 @@ Umgebungsvariablen. Für die Dienste trägt man sie in `~/.local/share/xgelo/xge
 | `XGELO_DISPLAY_FROM` | `2019` | ab hier standardmäßig angezeigt |
 | `XGELO_START_ELO` / `XGELO_HFA_START` | `1700` / `50` | Startwerte |
 | `XGELO_INHERIT_ORDER` | `best_to_best` | oder `best_to_worst` |
+| `XGELO_BACKUP_DIR` | `$XGELO_DATA_DIR/backups` | Ziel der täglichen Sicherungen |
+| `XGELO_BACKUP_KEEP` | `14` | so viele Tage aufheben |
 
 ## Entwicklung
 
 ```bash
-python3 -m unittest discover -s tests -t .     # 74 Tests, wenige Sekunden
+python3 -m unittest discover -s tests -t .     # 81 Tests, wenige Sekunden
 ```
 
 Die Tests nutzen **synthetische** Saisons (`tests/synthetic.py`). Die Vereine je Saison

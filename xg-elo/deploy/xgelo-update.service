@@ -13,6 +13,8 @@ Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 Environment=XGELO_DATA_DIR=@DATA_DIR@
 Environment=XGELO_DB=@DB@
 EnvironmentFile=-@DATA_DIR@/xgelo.env
+# daily snapshot of the state before the update; a failed backup does not stop the update
+ExecStartPre=-@PYTHON@ -m xgelo backup
 ExecStart=@PYTHON@ -m xgelo update
 Nice=10
 IOSchedulingClass=idle

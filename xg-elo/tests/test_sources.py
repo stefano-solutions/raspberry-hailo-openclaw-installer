@@ -97,6 +97,15 @@ class CsvTest(unittest.TestCase):
                                    "2024-08-23 20:30:00,Gladbach,Leverkusen,0.9,1.7,abc\n", source="fbref")
         self.assertEqual(rows[0].id, "fbref:abc")
         self.assertEqual(rows[0].kickoff, "2024-08-23 20:30:00")
+        self.assertEqual(rows[0].source, "fbref")
+
+    def test_exported_ids_sources_and_fixtures_are_kept(self):
+        rows = csvsource.parse_csv("id,kickoff,home,away,is_result,xg_home,xg_away,source\n"
+                                   "us:14001,2020-09-18 18:30:00,Bayern Munich,Schalke 04,1,4.17083,0.474843,understat\n"
+                                   "us:14002,2020-09-19 13:30:00,FC Köln,Hoffenheim,0,0.5,0.7,understat\n")
+        self.assertEqual([r.id for r in rows], ["us:14001", "us:14002"])   # no "csv:" in front
+        self.assertEqual({r.source for r in rows}, {"understat"})
+        self.assertEqual([r.is_result for r in rows], [True, False])
 
 
 class SeasonTest(unittest.TestCase):

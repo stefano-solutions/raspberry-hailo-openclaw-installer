@@ -1,10 +1,12 @@
 """CSV import for any other xG source (FBref/Opta, FotMob, own tables).
 
 Required columns: date (or kickoff), home, away, xg_home, xg_away.
-Optional: season, goals_home, goals_away, id. Delimiter ',' or ';', decimal
-comma accepted. Example:
+Optional: season, goals_home, goals_away, id, is_result, source. Delimiter ',' or
+';', decimal comma accepted. Example:
     date,home,away,xg_home,xg_away
     2020-09-18,Bayern Munich,Schalke 04,4.17,0.47
+An id that already carries a source prefix ("us:14090", as written by
+`xgelo export`) is kept as it is, so an exported file imports onto the same rows.
 """
 
 import csv
@@ -40,12 +42,13 @@ def parse_csv(text: str, source: str = "csv") -> list[MatchRow]:
         season = _int(rec.get("season")) or season_of(kickoff)
         ident = rec.get("id") or hashlib.sha1(
             f"{kickoff[:10]}|{rec['home']}|{rec['away']}".encode()).hexdigest()[:16]
+        flag = rec.get("is_result", "").lower()
         rows.append(MatchRow(
-            id=f"{source}:{ident}", season=season, kickoff=kickoff[:19],
+            id=ident if ":" in ident else f"{source}:{ident}", season=season, kickoff=kickoff[:19],
             home_name=rec["home"], away_name=rec["away"],
-            is_result=xg_h is not None and xg_a is not None,
+            is_result=xg_h is not None and xg_a is not None and flag not in ("0", "false", "nein", "no"),
             xg_home=xg_h, xg_away=xg_a,
             goals_home=_int(rec.get("goals_home")), goals_away=_int(rec.get("goals_away")),
-            source=source,
+            source=rec.get("source") or source,
         ))
     return rows
