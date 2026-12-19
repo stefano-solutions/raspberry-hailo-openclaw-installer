@@ -2,7 +2,7 @@
 
 import argparse
 import sys
-from datetime import date
+from datetime import date, datetime, timezone
 
 from . import config, db, engine
 from .sources import season_of, store_matches
@@ -69,7 +69,7 @@ def cmd_update(args) -> int:
         return 2
     with db.transaction(conn):
         stats = store_matches(conn, rows)
-        db.set_meta(conn, "imported_at", date.today().isoformat())
+        db.set_meta(conn, "imported_at", datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"))
     print(f"Import: {stats['inserted']} neu, {stats['updated']} geändert, {stats['unchanged']} unverändert")
     if stats["unknown_names"]:
         print("Unbekannte Vereinsnamen (Anzeige 1:1): " + ", ".join(stats["unknown_names"]))
@@ -132,14 +132,31 @@ def cmd_compute(args) -> int:
 
 def cmd_status(args) -> int:
     conn = db.connect(args.db, readonly=True)
+    try:
+        return _status(conn, args.db)
+    finally:
+        conn.close()
+
+
+def _status(conn, path) -> int:
     n = conn.execute("SELECT COUNT(*), SUM(is_result) FROM matches").fetchone()
-    print(f"Datenbank: {args.db}")
+    print(f"Datenbank: {path}")
     print(f"Spiele: {n[0]} gesamt, {n[1] or 0} mit xG")
     for key in ("imported_at", "computed_at", "hfa", "iterations"):
         print(f"{key}: {db.get_meta(conn, key)}")
     for w in db.get_meta(conn, "warnings", []) or []:
         print("WARNUNG:", w)
     from .web import queries
+    fresh = queries.freshness(conn)
+    if fresh["stale"]:
+        print(f"WARNUNG: Daten nicht aktuell – {fresh['overdue']} Spiele seit {fresh['overdue_since'][:10]} "
+              f"ohne xG, letzter erfolgreicher Abruf: {fresh['imported_at'] or 'nie'}")
+    rep = queries.forecast_report(conn)
+    if rep:
+        t = rep["total"]
+        print(f"Prognosegüte ab {rep['from_season']}/{(rep['from_season'] + 1) % 100:02d} ({t.n} Spiele): "
+              f"Tendenz {t.hit:.0%} getroffen (ohne Elo {t.hit_base:.0%}), RPS {t.rps:.3f} "
+              f"(ohne Elo {t.rps_base:.3f}, {t.rps_gain:+.0%})")
     for row in queries.ranking(conn)[:10]:
         print(f"{row['rank']:>2}. {row['name']:<28} {row['elo']:7.1f}")
     return 0

@@ -1,9 +1,9 @@
 """Read-only database queries used by the pages and the CSV API."""
 
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
-from .. import config, db
+from .. import config, db, evaluate
 from ..sources import season_of
 
 
@@ -218,9 +218,49 @@ def history_intervals(conn, key: str) -> list[dict]:
     return rows
 
 
+def _utc(text: str | None) -> datetime | None:
+    if not text:
+        return None
+    try:
+        return datetime.fromisoformat(text).replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def freshness(conn, now: datetime | None = None) -> dict:
+    """Played-by-now matches still without xG, and whether the updates look stuck:
+    such matches exist and the last successful import is older than
+    config.STALE_IMPORT_HOURS. Postponed games alone do not count as stuck while
+    imports keep succeeding."""
+    now = now or datetime.now(timezone.utc)
+    cutoff = (now - timedelta(hours=config.OVERDUE_HOURS)).strftime("%Y-%m-%d %H:%M:%S")
+    n, since = conn.execute("SELECT COUNT(*), MIN(kickoff) FROM matches WHERE is_result = 0 AND kickoff < ?",
+                            (cutoff,)).fetchone()
+    imported = db.get_meta(conn, "imported_at")
+    last = _utc(imported)
+    stale = bool(n) and (last is None or now - last > timedelta(hours=config.STALE_IMPORT_HOURS))
+    return {"overdue": n, "overdue_since": since, "imported_at": imported, "stale": stale}
+
+
+def forecast_report(conn) -> dict | None:
+    """Forecast quality from the first displayed season on; databases that only hold
+    earlier seasons (CSV imports, tests) are scored after their first season."""
+    rows = [{**dict(r), "buckets": json.loads(r["buckets"])} for r in conn.execute(
+        "SELECT m.season, c.p_home, c.p_draw, c.p_away, c.buckets, c.xr_home, c.xr_away "
+        "FROM matches m JOIN match_calc c ON c.match_id = m.id WHERE m.is_result = 1 AND c.xr_home IS NOT NULL")]
+    if not rows:
+        return None
+    first = min(r["season"] for r in rows)
+    start = (config.DISPLAY_FROM_SEASON if any(r["season"] >= config.DISPLAY_FROM_SEASON for r in rows)
+             else first + 1)
+    return evaluate.report(rows, start)
+
+
 def meta(conn) -> dict:
-    return {k: db.get_meta(conn, k) for k in ("hfa", "computed_at", "imported_at", "warnings",
-                                               "iterations", "histogram", "seasons")}
+    out = {k: db.get_meta(conn, k) for k in ("hfa", "computed_at", "imported_at", "warnings",
+                                              "iterations", "histogram", "seasons")}
+    out["freshness"] = freshness(conn)
+    return out
 
 
 season_label = _season_label

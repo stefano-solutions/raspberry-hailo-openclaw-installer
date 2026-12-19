@@ -28,6 +28,7 @@ def _nice_step(span: float, target: int = 6) -> float:
 
 def line_chart(series: list[dict], *, width: int = 900, height: int = 320, x_kind: str = "date",
                y_label=None, y_min: float | None = None, y_max: float | None = None,
+               x_min: float | None = None, x_max: float | None = None,
                y_format=lambda v: f"{v:.0f}", v_format=None, x_format=None,
                bands: list[tuple] | None = None, markers: list[dict] | None = None,
                vline: float | None = None, x_ticks: list[tuple] | None = None,
@@ -45,7 +46,8 @@ def line_chart(series: list[dict], *, width: int = 900, height: int = 320, x_kin
         return '<p class="empty">Keine Daten für das Diagramm.</p>'
     xs = [p[0] for p in pts]
     ys = [p[1] for p in pts]
-    x0, x1 = min(xs), max(xs)
+    x0 = min(xs) if x_min is None else x_min
+    x1 = max(xs) if x_max is None else x_max
     if x1 == x0:
         x1 = x0 + 1
     lo = min(ys) if y_min is None else y_min

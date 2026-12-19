@@ -35,6 +35,12 @@ Weitere Optionen: `--no-import` (ohne ersten Import), `--check` (vorher Tests la
 lassen), `--print` (Units nur anzeigen) und `--uninstall` (Daten bleiben erhalten).
 Die Datenbank liegt in `~/.local/share/xgelo/xgelo.sqlite`.
 
+Hängt die Aktualisierung (Understat nicht erreichbar oder Format geändert), zeigt jede
+Seite einen Hinweis „Daten nicht aktuell“. Das passiert, sobald Spiele seit über 36 Stunden
+ohne xG-Werte sind und der letzte erfolgreiche Abruf älter als 36 Stunden ist. Verlegte
+Spiele allein lösen ihn nicht aus. Die Ursache steht im Journal:
+`journalctl -u xgelo-update -n 30`.
+
 Ohne systemd geht es auch direkt:
 
 ```bash
@@ -53,7 +59,7 @@ python3 -m xgelo serve         # http://0.0.0.0:8780/
 | `/vorschau` | Offene Partien mit 1-X-2 und allen 16 xG-Ergebnis-Wahrscheinlichkeiten. |
 | `/tabelle` | Die Tabelle, wenn jedes Spiel mit seinem gerundeten xG-Ergebnis geendet hätte. |
 | `/aufstieg` | Welcher Aufsteiger welche Elo übernommen hat. |
-| `/system` | Methodik, aktuelle Parameter, Ergebnis-Histogramm und HFA-Verlauf. |
+| `/system` | Methodik, aktuelle Parameter, Ergebnis-Histogramm, HFA-Verlauf und Prognosegüte (Trefferquote, RPS und Kalibrierung gegenüber einer Prognose ohne Elo, je Saison). |
 | `/api` | CSV-Schnittstellen im Stil der ClubElo-API (siehe unten). |
 
 Understat liefert keine Spieltagsnummern. Die Spieltage werden deshalb aus der Reihenfolge der Spiele abgeleitet, und Nachholspiele erscheinen beim Spieltag ihres Termins.
@@ -69,7 +75,7 @@ Die Diagramme werden auf dem Server als SVG erzeugt. Ein kleines Skript zeigt be
 | `/api/verein/fc-koeln.csv`, `/api/Koeln` | Elo-Historie als Intervalle `From`–`To` |
 | `/api/spiele.csv?saison=2024` | Spiele mit xG, xG-Ergebnis, Elo, HFA, 1X2, `R:0-0` … `R:X-X`, ΔElo |
 | `/api/vorschau.csv`, `/api/Fixtures` | Offene Partien mit 1X2 und `R:0-0` … `R:X-X` |
-| `/api/status.json` | Zeitpunkt der Berechnung, HFA, Hinweise |
+| `/api/status.json` | Zeitpunkt von Berechnung und letztem Abruf, HFA, Hinweise, `stale`/`overdue_matches` (Aktualität) |
 
 ## Methodik
 
@@ -171,7 +177,7 @@ python3 -m xgelo update [--seasons 2020-2025 | --all]
 python3 -m xgelo import-csv DATEI [--source NAME] [--no-compute]
 python3 -m xgelo compute                     nur neu rechnen
 python3 -m xgelo probe [--season 2025]       Understat testen, ohne zu speichern
-python3 -m xgelo status                      Überblick und Top 10
+python3 -m xgelo status                      Überblick, Aktualität, Prognosegüte und Top 10
 python3 -m xgelo teams                       Vereinsschlüssel
 python3 -m xgelo serve [--host H] [--port P]
 ```
@@ -198,7 +204,7 @@ Umgebungsvariablen. Für die Dienste trägt man sie in `~/.local/share/xgelo/xge
 ## Entwicklung
 
 ```bash
-python3 -m unittest discover -s tests -t .     # 54 Tests, wenige Sekunden
+python3 -m unittest discover -s tests -t .     # 67 Tests, wenige Sekunden
 ```
 
 Die Tests nutzen **synthetische** Saisons (`tests/synthetic.py`). Die Vereine je Saison

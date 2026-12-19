@@ -67,6 +67,12 @@ PACKAGE_DATA = Path(__file__).resolve().parent.parent / "data"
 PROMOTIONS_FILE = PACKAGE_DATA / "promotions.json"
 PROMOTIONS_LOCAL_FILE = DATA_DIR / "promotions.local.json"
 
+# Freshness check: a match counts as overdue when it kicked off this long ago and
+# still has no xG; updates count as stuck when such matches exist and the last
+# successful import is older than STALE_IMPORT_HOURS (the timer runs twice a day).
+OVERDUE_HOURS = 36
+STALE_IMPORT_HOURS = 36
+
 HOST = os.environ.get("XGELO_HOST", "0.0.0.0")
 PORT = int(os.environ.get("XGELO_PORT", "8780"))
 

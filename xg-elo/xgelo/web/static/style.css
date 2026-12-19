@@ -177,6 +177,8 @@ td.spark-cell { width: 96px; padding-top: 2px; padding-bottom: 2px; }
 .spark.down polyline { stroke: var(--down-mark); }
 
 table.plain { width: 100%; }
+table.eval { max-width: 720px; }
+table.eval th[scope="row"] { font-weight: 400; color: var(--ink-2); }
 table.params th { width: 160px; font-weight: 500; color: var(--ink-2); vertical-align: top; }
 table.calc { width: 100%; }
 table.calc th { font-weight: 400; color: var(--ink-2); }
@@ -299,6 +301,7 @@ svg.chart:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px;
 .chart .line.draw { stroke: var(--draw); }
 .chart .line.ref { stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 6 4; }
 .chart .marker { stroke: var(--bg); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.chart .marker.s0 { fill: var(--s0); }
 .chart .marker.up { fill: var(--up-mark); }
 .chart .marker.down { fill: var(--down-mark); }
 .chart .hover-area { fill: transparent; pointer-events: all; cursor: crosshair; }
@@ -334,7 +337,7 @@ svg.chart:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px;
   .cols { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 480px) {
-  table.rank .opt { display: none; }
+  table.rank .opt, table.eval .opt { display: none; }
 }
 @media (max-width: 640px) {
   body { font-size: 14.5px; }

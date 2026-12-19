@@ -10,6 +10,7 @@ import unittest
 import urllib.error
 import urllib.request
 
+from xgelo import promotions
 from xgelo.web import server
 from tests import synthetic
 
@@ -71,6 +72,18 @@ class PagesTest(unittest.TestCase):
         self.assertEqual(series[0]["name"], "FC Bayern München")
         self.assertGreater(len(series[0]["pts"]), 90)
 
+    def test_system_page_shows_forecast_quality(self):
+        text = get("/system")[2].decode()
+        self.assertIn("Prognosegüte", text)
+        self.assertIn('id="calibration-chart"', text)
+        self.assertIn("2015/16", text)
+        last = max(promotions.load_curated())
+        self.assertIn(f"bis zum Wechsel in die Saison {last}/{(last + 1) % 100:02d} sind sie kuratiert", text)
+
+    def test_stale_banner_on_every_page(self):
+        for p in ("/", "/system", "/spiele"):
+            self.assertIn("Daten nicht aktuell", get(p)[2].decode(), p)
+
     def test_not_found(self):
         for p in ("/nix", "/verein/gibt-es-nicht", "/spiel/us:0", "/static/../server.py", "/static/%2e%2e/server.py"):
             self.assertEqual(get(p)[0], 404, p)
@@ -129,6 +142,8 @@ class ApiTest(unittest.TestCase):
         data = json.loads(get("/api/status.json")[2])
         self.assertEqual(data["seasons"], [2014, 2015, 2016])
         self.assertIsNotNone(data["computed_at"])
+        # the synthetic 2016/17 games from matchday 31 on lie in the past without xG and were never imported
+        self.assertEqual((data["overdue_matches"], data["stale"]), (36, True))
 
 
 class EmptyDatabaseTest(unittest.TestCase):

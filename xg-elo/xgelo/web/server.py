@@ -134,8 +134,11 @@ class Handler(BaseHTTPRequestHandler):
     def api(self, conn, rest: str, q: dict, meta: dict):
         csv_type = "text/csv; charset=utf-8"
         if rest == "status.json":
-            body = json.dumps({k: meta.get(k) for k in ("computed_at", "imported_at", "hfa", "warnings",
-                                                         "iterations", "seasons")}, ensure_ascii=False)
+            fresh = meta.get("freshness") or {}
+            body = json.dumps({**{k: meta.get(k) for k in ("computed_at", "imported_at", "hfa", "warnings",
+                                                            "iterations", "seasons")},
+                               "overdue_matches": fresh.get("overdue"), "stale": fresh.get("stale")},
+                              ensure_ascii=False)
             return self.send(200, body.encode("utf-8"), "application/json; charset=utf-8")
         if rest in ("rangliste.csv",) or re.fullmatch(r"\d{4}-\d{2}-\d{2}", rest):
             on = rest if rest[0].isdigit() else q.get("datum") or date.today().isoformat()

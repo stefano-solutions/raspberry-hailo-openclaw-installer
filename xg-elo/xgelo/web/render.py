@@ -3,7 +3,7 @@
 from datetime import date
 from html import escape as h
 
-from .. import __version__, config
+from .. import __version__, config, promotions
 from ..model import round_half_up
 from . import charts, queries
 
@@ -113,8 +113,16 @@ def page(title: str, body: str, active: str, meta: dict) -> str:
     nav = "".join(f'<a href="{href}"{" class=on" if href == active else ""}>{label}</a>' for href, label in NAV)
     computed = meta.get("computed_at")
     warn = ""
+    fresh = meta.get("freshness") or {}
+    if fresh.get("stale"):
+        last = fresh.get("imported_at")
+        n = fresh["overdue"]
+        warn += (f'<div class="warn"><b>Daten nicht aktuell:</b> {n} {"Spiel" if n == 1 else "Spiele"} seit '
+                 f'{date_de(fresh["overdue_since"][:10], False)} noch ohne xG-Werte, letzter erfolgreicher Abruf '
+                 f'{date_de(last[:10], False) if last else "nie"}. Auf dem Pi prüfen: '
+                 '<code>journalctl -u xgelo-update -n 30</code></div>')
     if meta.get("warnings"):
-        warn = ('<div class="warn"><b>Hinweis:</b> ' + "<br>".join(h(w) for w in meta["warnings"][:4])
+        warn += ('<div class="warn"><b>Hinweis:</b> ' + "<br>".join(h(w) for w in meta["warnings"][:4])
                 + (" …" if len(meta["warnings"]) > 4 else "") + "</div>")
     return f"""<!doctype html>
 <html lang="de"><head><meta charset="utf-8">
@@ -498,6 +506,70 @@ Der Tilt eines Aufsteigers startet bei 1.</p></section>
     return page("Auf- & Abstieg", body, "/aufstieg", meta)
 
 
+def _forecast_section(conn) -> str:
+    rep = queries.forecast_report(conn)
+    head = '<h2 id="prognoseguete">Prognosegüte</h2>'
+    if not rep:
+        return head + '<p class="empty">Noch keine bewerteten Spiele.</p>'
+    t = rep["total"]
+    dec3 = lambda x: f"{x:.3f}".replace(".", ",")
+    pct1 = lambda x: f"{x * 100:.1f}%".replace(".", ",")
+    summary = (
+        '<div class="scroll"><table class="plain eval"><thead><tr><th></th><th class="n">xG-Elo</th>'
+        '<th class="n">ohne Elo</th></tr></thead><tbody>'
+        f'<tr><th scope="row">Tendenz getroffen (Heimsieg, Remis, Auswärtssieg)</th><td class="n">{pct(t.hit)}</td>'
+        f'<td class="n">{pct(t.hit_base)}</td></tr>'
+        f'<tr><th scope="row">RPS der 1X2-Wahrscheinlichkeiten (0 = perfekt)</th><td class="n">{dec3(t.rps)}</td>'
+        f'<td class="n">{dec3(t.rps_base)}</td></tr>'
+        f'<tr><th scope="row">Wahrscheinlichkeit des eingetretenen Felds im 4×4-Raster (geometrisches Mittel)</th>'
+        f'<td class="n">{pct1(t.field_p)}</td><td class="n">{pct1(t.field_p_base)}</td></tr>'
+        '</tbody></table></div>')
+    season_rows = "".join(
+        f'<tr><td>{season_label(season)}</td><td class="n">{sc.n}</td><td class="n">{pct(sc.hit)}</td>'
+        f'<td class="n opt">{dec3(sc.rps)}</td><td class="n opt">{dec3(sc.rps_base)}</td>'
+        f'<td class="n">{delta(sc.rps_gain * 100)}%</td></tr>' for season, sc in rep["seasons"])
+    seasons = ('<div class="scroll"><table class="plain eval"><thead><tr><th>Saison</th><th class="n">Spiele</th>'
+               '<th class="n">Tendenz getroffen</th><th class="n opt">RPS</th><th class="n opt">RPS ohne Elo</th>'
+               '<th class="n">RPS besser um</th></tr></thead><tbody>' + season_rows + "</tbody></table></div>")
+    cal = rep["calibration"]
+    ticks = [(x / 10, f"{x * 10}%") for x in range(0, 11, 2)]
+    chart = charts.line_chart(
+        [{"name": "eingetreten", "cls": "s0",
+          "points": [(b["mean"], b["freq"], f'{b["n"]} Prognosen zwischen {b["lo"] * 100:.0f} und '
+                                            f'{b["hi"] * 100:.0f} %') for b in cal]},
+         {"name": "perfekt kalibriert", "cls": "ref", "points": [(b["mean"], b["mean"]) for b in cal]}],
+        x_kind="number", x_min=0, x_max=1, y_min=0, y_max=1, x_ticks=ticks, height=300,
+        y_format=lambda v: f"{v * 100:.0f}%", x_format=lambda x: f"Vorhersage {x * 100:.0f} %",
+        v_format=lambda v: f"{v * 100:.0f} %", chart_id="calibration-chart",
+        markers=[{"x": b["mean"], "y": b["freq"], "cls": "s0",
+                  "title": f'Vorhersage {b["mean"] * 100:.0f} %, eingetreten {b["freq"] * 100:.0f} %'} for b in cal],
+        y_label="Kalibrierung: vorhergesagte gegen eingetretene Häufigkeit")
+    cal_rows = "".join(
+        f'<tr><td>{b["lo"] * 100:.0f}–{b["hi"] * 100:.0f} %</td><td class="n">{b["n"]}</td>'
+        f'<td class="n">{pct1(b["mean"])}</td><td class="n">{pct1(b["freq"])}</td></tr>' for b in cal)
+    cal_table = ('<details class="table-view"><summary>Werte als Tabelle</summary><div class="scroll">'
+                 '<table class="plain"><thead><tr><th>Bereich</th><th class="n">Prognosen</th>'
+                 '<th class="n">Ø Vorhersage</th><th class="n">eingetreten</th></tr></thead><tbody>'
+                 + cal_rows + "</tbody></table></div></details>")
+    return f"""{head}
+<p>Wie gut treffen die Wahrscheinlichkeiten <i>vor</i> dem Anpfiff das gerundete xG-Ergebnis? Bewertet werden
+alle {t.n} Spiele ab {season_label(rep["from_season"])}. Maßstab ist eine Prognose ohne Elo, die jedem Spiel
+dieselbe Durchschnittsverteilung aller bewerteten Spiele gibt. Der RPS (Ranked Probability Score) bewertet
+Heimsieg, Remis und Auswärtssieg zusammen; kleiner ist besser.</p>
+{summary}
+<h3>Je Saison</h3>
+{seasons}
+<h3>Kalibrierung</h3>
+<p>Alle Heimsieg-, Remis- und Auswärtssieg-Wahrscheinlichkeiten, nach Höhe gruppiert: Von den Ausgängen, denen
+das System rund 30 % gab, sollten auch rund 30 % eingetreten sein. Punkte nahe der gestrichelten Diagonale
+bedeuten ehrliche Wahrscheinlichkeiten.</p>
+{chart}
+{cal_table}
+<p class="muted">Die Elo-Werte jeder Prognose kennen nur frühere Spiele. Das Histogramm, das die Elo-Differenz in
+Wahrscheinlichkeiten übersetzt, ist dagegen aus allen Spielen geschätzt, auch aus den bewerteten. Die Werte sind
+dadurch leicht geschönt.</p>"""
+
+
 def system_page(conn, meta: dict) -> str:
     hist = meta.get("histogram") or {}
     curve = hist.get("curve") or []
@@ -531,6 +603,13 @@ def system_page(conn, meta: dict) -> str:
     support = hist.get("support")
     support_note = (f" Elo-Differenzen jenseits von ±{num(support[1])} kamen zu selten vor; dort gilt unverändert die "
                     "Verteilung am Rand des Datenbereichs." if support and support[1] < config.HIST_GRID_MAX else "")
+    try:
+        last_curated = max(promotions.load_curated(), default=None)
+    except (OSError, ValueError):  # broken promotions.local.json: compute reports it, the page stays up
+        last_curated = None
+    curated_text = (f"bis zum Wechsel in die Saison {season_label(last_curated)} sind sie kuratiert hinterlegt, "
+                    "danach liest das System die 2.-Liga-Tabelle von OpenLigaDB." if last_curated else
+                    "das System liest die Reihenfolge der Aufsteiger aus der 2.-Liga-Tabelle von OpenLigaDB.")
     hfa = queries.hfa_history(conn)
     hfa_chart = (charts.line_chart([{"name": "Heimvorteil", "cls": "s0", "points": [
         (charts.day_number(d), v) for d, v in hfa]}],
@@ -589,8 +668,9 @@ die ganze Historie wiederholt durchgerechnet, bis sich kein Rating mehr um mehr 
 <h2>Auf- und Abstieg</h2>
 <p>Gewertet wird nur die Bundesliga. Ein Aufsteiger übernimmt die Elo eines Absteigers nach Platz: der
 bestplatzierte Aufsteiger der 2. Liga die Elo des bestplatzierten Absteigers, der zweite die des zweiten usw.
-Die Plätze stammen aus der realen Abschlusstabelle; bis 2024/25 sind sie kuratiert hinterlegt, danach liest das
-System die 2.-Liga-Tabelle von OpenLigaDB. <a href="/aufstieg">Alle Saisonwechsel</a>.</p>
+Die Plätze stammen aus der realen Abschlusstabelle; {curated_text} <a href="/aufstieg">Alle Saisonwechsel</a>.</p>
+
+{_forecast_section(conn)}
 
 <h2>Daten und Annahmen</h2>
 <table class="plain params"><tbody>
