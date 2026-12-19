@@ -96,10 +96,33 @@ class PagesTest(unittest.TestCase):
     def test_system_page_shows_forecast_quality(self):
         text = get("/system")[2].decode()
         self.assertIn("Prognosegüte", text)
+        self.assertIn("ohne Blick in die Zukunft", text)
+        self.assertIn("Über dieselben Spiele läge ihr RPS bei", text)
         self.assertIn('id="calibration-chart"', text)
         self.assertIn("2015/16", text)
         last = max(promotions.load_curated())
         self.assertIn(f"bis zum Wechsel in die Saison {last}/{(last + 1) % 100:02d} sind sie kuratiert", text)
+
+    def test_forecast_quality_of_a_database_from_an_older_version(self):
+        import sqlite3
+        from xgelo import db
+        from xgelo.web import queries, render
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "old.sqlite")
+            src, dst = sqlite3.connect(SRV.RequestHandlerClass.db_path), sqlite3.connect(path)
+            src.backup(dst)
+            src.close()
+            dst.execute("DELETE FROM meta WHERE key = 'forecast'")   # computed before the walk-forward existed
+            dst.commit()
+            dst.close()
+            conn = db.connect(path, readonly=True)
+            try:
+                rep = queries.forecast_report(conn)
+                self.assertFalse(rep["walk_forward"])
+                self.assertEqual(rep["from_season"], 2015)
+                self.assertIn("leicht geschönt", render._forecast_section(conn))
+            finally:
+                conn.close()
 
     def test_stale_banner_on_every_page(self):
         for p in ("/", "/system", "/spiele"):

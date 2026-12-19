@@ -270,17 +270,21 @@ def freshness(conn, now: datetime | None = None) -> dict:
 
 
 def forecast_report(conn) -> dict | None:
-    """Forecast quality from the first displayed season on; databases that only hold
-    earlier seasons (CSV imports, tests) are scored after their first season."""
+    """Forecast quality without hindsight (walk-forward, stored by compute), with the
+    in-sample total for comparison. Databases computed by an older version get the
+    in-sample numbers ("walk_forward": False) until the next compute."""
+    stored = db.get_meta(conn, "forecast") or {}
+    walk = evaluate.from_json(stored.get("walk_forward"))
+    if walk:
+        inside = evaluate.from_json(stored.get("in_sample"))
+        return {**walk, "walk_forward": True, "in_sample_total": inside["total"] if inside else None}
     rows = [{**dict(r), "buckets": json.loads(r["buckets"])} for r in conn.execute(
         "SELECT m.season, c.p_home, c.p_draw, c.p_away, c.buckets, c.xr_home, c.xr_away "
         "FROM matches m JOIN match_calc c ON c.match_id = m.id WHERE m.is_result = 1 AND c.xr_home IS NOT NULL")]
     if not rows:
         return None
-    first = min(r["season"] for r in rows)
-    start = (config.DISPLAY_FROM_SEASON if any(r["season"] >= config.DISPLAY_FROM_SEASON for r in rows)
-             else first + 1)
-    return evaluate.report(rows, start)
+    rep = evaluate.report(rows, evaluate.start_season(r["season"] for r in rows))
+    return {**rep, "walk_forward": False, "in_sample_total": None} if rep else None
 
 
 def meta(conn) -> dict:

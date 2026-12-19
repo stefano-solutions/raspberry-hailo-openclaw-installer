@@ -65,7 +65,7 @@ python3 -m xgelo serve         # http://0.0.0.0:8780/
 | `/duell` | **Jeder gegen jeden:** für jede Paarung der aktuellen 18 Bundesligisten das 4×4-Raster und 1-X-2 mit den Ratings von heute (`?heim=…&gast=…`), die bisherigen Duelle der beiden seit 2019/20 mit Bilanz nach xG-Ergebnis und die Matrix aller 306 Paarungen mit der Heimsieg-Wahrscheinlichkeit. |
 | `/tabelle` | Die Tabelle, wenn jedes Spiel mit seinem gerundeten xG-Ergebnis geendet hätte. |
 | `/aufstieg` | Welcher Aufsteiger welche Elo übernommen hat. |
-| `/system` | Methodik, aktuelle Parameter, Ergebnis-Histogramm, HFA-Verlauf und Prognosegüte (Trefferquote, RPS und Kalibrierung gegenüber einer Prognose ohne Elo, je Saison). |
+| `/system` | Methodik, aktuelle Parameter, Ergebnis-Histogramm, HFA-Verlauf und Prognosegüte ohne Blick in die Zukunft (Trefferquote, RPS und Kalibrierung gegenüber einer Prognose ohne Elo, je Saison; das Histogramm wird dafür zu Beginn jeder Saison nur aus den Spielen davor geschätzt). |
 | `/api` | CSV-Schnittstellen im Stil der ClubElo-API (siehe unten). |
 
 Understat liefert keine Spieltagsnummern. Die Spieltage werden deshalb aus der Reihenfolge der Spiele abgeleitet, und Nachholspiele erscheinen beim Spieltag ihres Termins.
@@ -243,7 +243,7 @@ Umgebungsvariablen. Für die Dienste trägt man sie in `~/.local/share/xgelo/xge
 ## Entwicklung
 
 ```bash
-python3 -m unittest discover -s tests -t .     # 82 Tests, wenige Sekunden
+python3 -m unittest discover -s tests -t .     # 88 Tests, wenige Sekunden
 ```
 
 Die Tests nutzen **synthetische** Saisons (`tests/synthetic.py`). Die Vereine je Saison

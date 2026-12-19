@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import os
 import tempfile
 import unittest
@@ -24,6 +25,23 @@ class ScoringTest(unittest.TestCase):
         self.assertEqual(evaluate.rps((1, 0, 0), 2), 1.0)
         self.assertAlmostEqual(evaluate.rps((1 / 3, 1 / 3, 1 / 3), 0), 5 / 18)
         self.assertAlmostEqual(evaluate.rps((1 / 3, 1 / 3, 1 / 3), 1), 1 / 9)
+
+    def test_start_season(self):
+        self.assertEqual(evaluate.start_season([2014, 2015, 2016]), 2015)        # tests, CSV imports
+        self.assertEqual(evaluate.start_season(range(2014, 2027)), 2019)        # the displayed seasons
+        self.assertIsNone(evaluate.start_season([]))
+
+    def test_report_survives_json(self):
+        rows = [{"season": 2015, "p_home": 0.5, "p_draw": 0.3, "p_away": 0.2,
+                 "buckets": [[0.1, 0.05, 0.02, 0.01]] * 4, "xr_home": h, "xr_away": a}
+                for h, a in ((1, 0), (1, 1), (0, 2), (3, 1))]
+        rep = evaluate.report(rows, 2015)
+        back = evaluate.from_json(json.loads(json.dumps(evaluate.to_json(rep))))
+        self.assertEqual(back["total"], rep["total"])
+        self.assertEqual(back["seasons"], rep["seasons"])
+        self.assertEqual(back["calibration"], rep["calibration"])
+        self.assertIsNone(evaluate.from_json(None))
+        self.assertIsNone(evaluate.from_json({"total": {"n": 1}}))   # malformed: ignored
 
     def test_outcome_and_field(self):
         self.assertEqual(evaluate.tendency(2, 1), 0)

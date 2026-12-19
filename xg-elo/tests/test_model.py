@@ -111,6 +111,37 @@ class PredictionTest(unittest.TestCase):
         for d, p in gd(P).items():
             self.assertAlmostEqual(p, gd(Q)[d], places=9)
 
+    def test_tilt_matches_the_plain_bisection(self):
+        """Newton must land where a plain bisection on log(theta) in [-3, 3] lands,
+        also for targets out of reach (both end at the edge of the bracket)."""
+        def bisection(P, target):
+            groups = {}
+            for i, (h, a) in enumerate(model.CELLS):
+                groups.setdefault(h - a, []).append(i)
+
+            def shaped(x):
+                out = [0.0] * len(model.CELLS)
+                for idx in groups.values():
+                    mass = sum(P[i] for i in idx)
+                    if mass > 0:
+                        w = [P[i] * math.exp(x * sum(model.CELLS[i])) for i in idx]
+                        for i, wi in zip(idx, w):
+                            out[i] = mass * wi / sum(w)
+                return out, sum(p * (h + a) for p, (h, a) in zip(out, model.CELLS))
+            lo, hi = -3.0, 3.0
+            for _ in range(60):
+                out, mean = shaped((lo + hi) / 2)
+                lo, hi = ((lo + hi) / 2, hi) if mean < target else (lo, (lo + hi) / 2)
+            return out
+
+        for dr in (-450, -120, 0, 35, 260, 600):
+            P = self.hist.distribution(dr)
+            base = self.hist.exp_total(dr)
+            for factor in (0.3, 0.8, 0.97, 1.0, 1.04, 1.3, 2.0, 6.0):
+                new, ref = model.tilted_distribution(P, base * factor), bisection(P, base * factor)
+                for a, b in zip(new, ref):
+                    self.assertAlmostEqual(a, b, places=6, msg=(dr, factor))
+
     def test_buckets(self):
         P = [0.0] * len(model.CELLS)
         P[5 * model.N + 0] = 0.5     # 5:0 -> X:0

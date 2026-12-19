@@ -190,7 +190,8 @@ def _status(conn, path) -> int:
     rep = queries.forecast_report(conn)
     if rep:
         t = rep["total"]
-        print(f"Prognosegüte ab {rep['from_season']}/{(rep['from_season'] + 1) % 100:02d} ({t.n} Spiele): "
+        mode = "ohne Blick in die Zukunft" if rep["walk_forward"] else "Histogramm aus allen Spielen"
+        print(f"Prognosegüte ab {rep['from_season']}/{(rep['from_season'] + 1) % 100:02d} ({t.n} Spiele, {mode}): "
               f"Tendenz {t.hit:.0%} getroffen (ohne Elo {t.hit_base:.0%}), RPS {t.rps:.3f} "
               f"(ohne Elo {t.rps_base:.3f}, {t.rps_gain:+.0%})")
     for row in queries.ranking(conn)[:10]:

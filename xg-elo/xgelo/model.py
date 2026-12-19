@@ -223,38 +223,57 @@ def update_tilt(own: float, opponent: float, total_goals: int, exp_total: float)
             + config.TILT_LEARN * total_goals / opponent / max(exp_total, 1e-6))
 
 
+# Cells grouped by goal difference, with the total goals of every cell (for the tilt).
+_BY_DIFF = []
+for _d in sorted({h - a for h, a in CELLS}):
+    _idx = [i for i, (h, a) in enumerate(CELLS) if h - a == _d]
+    _BY_DIFF.append((_idx, [CELLS[i][0] + CELLS[i][1] for i in _idx]))
+
+
 def tilted_distribution(P: list[float], target_total: float) -> list[float]:
     """Shift the expected number of goals to `target_total` while keeping the
     goal-difference probabilities (Elo's job) untouched: inside every goal
-    difference the scores are re-weighted by theta^(h+a)."""
-    groups: dict[int, list[int]] = {}
-    for i, (h, a) in enumerate(CELLS):
-        groups.setdefault(h - a, []).append(i)
-
-    def shaped(log_theta: float) -> tuple[list[float], float]:
-        out = [0.0] * len(CELLS)
-        for idx in groups.values():
-            mass = sum(P[i] for i in idx)
-            if mass <= 0:
-                continue
-            w = [P[i] * math.exp(log_theta * (CELLS[i][0] + CELLS[i][1])) for i in idx]
-            z = sum(w)
-            for i, wi in zip(idx, w):
-                out[i] = mass * wi / z
-        return out, sum(p * (h + a) for p, (h, a) in zip(out, CELLS))
-
-    base = sum(p * (h + a) for p, (h, a) in zip(P, CELLS))
+    difference the scores are re-weighted by theta^(h+a). log(theta) is found by
+    Newton's method (the mean's derivative is the summed within-group variance),
+    kept inside the bracket [-3, 3]; an unreachable target ends at its edge."""
+    parts = []
+    for idx, totals in _BY_DIFF:
+        ps = [P[i] for i in idx]
+        mass = sum(ps)
+        if mass > 0:
+            parts.append((idx, totals, ps, mass))
+    base = sum(p * t for _, totals, ps, _ in parts for p, t in zip(ps, totals))
     if abs(base - target_total) < 1e-6:
         return list(P)
-    lo, hi = -3.0, 3.0
-    out = list(P)
-    for _ in range(24):
-        mid = (lo + hi) / 2
-        out, mean = shaped(mid)
-        if mean < target_total:
-            lo = mid
+
+    def weights(log_theta: float) -> list[list[float]]:
+        return [[p * math.exp(log_theta * t) for p, t in zip(ps, totals)] for _, totals, ps, _ in parts]
+
+    lo, hi, x = -3.0, 3.0, 0.0
+    for _ in range(60):
+        mean = var = 0.0
+        for (_, totals, _, mass), w in zip(parts, weights(x)):
+            z = sum(w)
+            m1 = sum(wi * t for wi, t in zip(w, totals)) / z
+            m2 = sum(wi * t * t for wi, t in zip(w, totals)) / z
+            mean += mass * m1
+            var += mass * (m2 - m1 * m1)
+        err = mean - target_total
+        if abs(err) < 1e-12:
+            break
+        if err < 0:
+            lo = x
         else:
-            hi = mid
+            hi = x
+        if hi - lo < 1e-12:
+            break
+        step = x - err / var if var > 1e-15 else None
+        x = step if step is not None and lo < step < hi else (lo + hi) / 2
+    out = [0.0] * len(CELLS)
+    for (idx, _, _, mass), w in zip(parts, weights(x)):
+        z = sum(w)
+        for i, wi in zip(idx, w):
+            out[i] = mass * wi / z
     return out
 
 

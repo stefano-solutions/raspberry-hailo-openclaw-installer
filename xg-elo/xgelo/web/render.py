@@ -674,10 +674,24 @@ def _forecast_section(conn) -> str:
                  '<table class="plain"><thead><tr><th>Bereich</th><th class="n">Prognosen</th>'
                  '<th class="n">Ø Vorhersage</th><th class="n">eingetreten</th></tr></thead><tbody>'
                  + cal_rows + "</tbody></table></div></details>")
+    if rep["walk_forward"]:
+        how = ("und zwar ohne Blick in die Zukunft: Die Elo-Werte kennen nur frühere Spiele, und das "
+               "Ergebnis-Histogramm wird für diese Auswertung zu Beginn jeder Saison nur aus den Spielen davor "
+               f"geschätzt – so, als liefe das System seit {season_label(config.FIRST_SEASON)} live.")
+        inside = rep["in_sample_total"]
+        note = ("Die Prognosen auf den Spielseiten rechnen dagegen mit dem Histogramm aus allen Spielen, so wie "
+                "ClubElo seine Historie mit dem aktuellen System rechnet." + (
+                    f" Über dieselben Spiele läge ihr RPS bei {dec3(inside.rps)} statt {dec3(t.rps)}."
+                    if inside else ""))
+    else:
+        how = "die Elo-Werte jeder Prognose kennen nur frühere Spiele."
+        note = ("Das Histogramm, das die Elo-Differenz in Wahrscheinlichkeiten übersetzt, ist hier noch aus allen "
+                "Spielen geschätzt, auch aus den bewerteten; die Werte sind dadurch leicht geschönt. Nach der "
+                "nächsten Berechnung erscheint die Auswertung ohne Blick in die Zukunft.")
     return f"""{head}
 <p>Wie gut treffen die Wahrscheinlichkeiten <i>vor</i> dem Anpfiff das gerundete xG-Ergebnis? Bewertet werden
-alle {t.n} Spiele ab {season_label(rep["from_season"])}. Maßstab ist eine Prognose ohne Elo, die jedem Spiel
-dieselbe Durchschnittsverteilung aller bewerteten Spiele gibt. Der RPS (Ranked Probability Score) bewertet
+alle {t.n} Spiele ab {season_label(rep["from_season"])}, {how} Maßstab ist eine Prognose ohne Elo, die jedem
+Spiel dieselbe Durchschnittsverteilung aller bewerteten Spiele gibt. Der RPS (Ranked Probability Score) bewertet
 Heimsieg, Remis und Auswärtssieg zusammen; kleiner ist besser.</p>
 {summary}
 <h3>Je Saison</h3>
@@ -688,9 +702,7 @@ das System rund 30 % gab, sollten auch rund 30 % eingetreten sein. Punkte nahe d
 bedeuten ehrliche Wahrscheinlichkeiten.</p>
 {chart}
 {cal_table}
-<p class="muted">Die Elo-Werte jeder Prognose kennen nur frühere Spiele. Das Histogramm, das die Elo-Differenz in
-Wahrscheinlichkeiten übersetzt, ist dagegen aus allen Spielen geschätzt, auch aus den bewerteten. Die Werte sind
-dadurch leicht geschönt.</p>"""
+<p class="muted">{note}</p>"""
 
 
 def system_page(conn, meta: dict) -> str:

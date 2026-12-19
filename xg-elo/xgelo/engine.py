@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from itertools import groupby
 
-from . import config, db, model, promotions
+from . import config, db, evaluate, model, promotions
 
 
 @dataclass
@@ -47,7 +47,12 @@ def load_games(conn) -> list[Game]:
 
 
 def simulate(games: list[Game], seasons: list[int], members: dict, transitions: dict,
-             hist: model.Histogram, predict: bool, names: dict | None = None) -> Simulation:
+             hist: model.Histogram, predict: bool, names: dict | None = None,
+             refit: bool = False, predict_from: int | None = None) -> Simulation:
+    """One chronological pass. refit=True is the walk-forward mode of the forecast
+    evaluation: at the start of every season the histogram is re-estimated from the
+    games of this pass so far, so no forecast depends on a later result.
+    predict_from limits the forecasts of played games to that season on."""
     sim = Simulation()
     names = names or {}
     by_season = defaultdict(list)
@@ -56,6 +61,8 @@ def simulate(games: list[Game], seasons: list[int], members: dict, transitions: 
 
     for idx, season in enumerate(seasons):
         start = f"{season}-07-01"
+        if refit and idx > 0 and sim.samples:
+            hist = model.Histogram.build(sim.samples)
         if idx == 0:
             for t in sorted(members[season]):
                 sim.elo[t], sim.tilt[t] = config.START_ELO, config.TILT_START
@@ -102,7 +109,7 @@ def simulate(games: list[Game], seasons: list[int], members: dict, transitions: 
                     "d_1x2": d_1x2, "norm": norm, "delta": delta,
                     "elo_home_post": eh + delta, "elo_away_post": ea - delta,
                 }
-                if predict:
+                if predict and (predict_from is None or season >= predict_from):
                     calc.update(model.predict(dr, th, ta, hist))
                 sim.calcs.append(calc)
                 sim.samples.append((dr, gh, ga))
@@ -181,16 +188,30 @@ def compute(conn, log=print) -> dict:
                 break
         previous = dict(sim.elo)
 
+    # Forecast evaluation without hindsight (walk-forward). It runs before the final
+    # pass, because simulate() records the inherited Elo on the transition objects.
+    season_of = {g.id: g.season for g in games}
+    eval_from = evaluate.start_season(g.season for g in games if g.is_result)
+    walk = simulate(games, seasons, members, transitions, model.Histogram.default(), predict=True,
+                    names=names, refit=True, predict_from=eval_from)
+
     sim = simulate(games, seasons, members, transitions, hist, predict=True, names=names)
     pairs = pairings(sim, sorted(members[seasons[-1]]), hist)
-    _store(conn, sim, seasons, members, transitions, hist, warnings, iterations, pairs)
+    forecast = {name: evaluate.to_json(evaluate.report(_scored_rows(s.calcs, season_of), eval_from))
+                if eval_from is not None else None for name, s in (("walk_forward", walk), ("in_sample", sim))}
+    _store(conn, sim, seasons, members, transitions, hist, warnings, iterations, pairs, forecast)
     played = sum(1 for c in sim.calcs if "xr_home" in c)
     log(f"Berechnet: {played} Spiele, {len(sim.fixtures)} offene Partien, HFA {sim.hfa:.1f}")
     return {"games": played, "fixtures": len(sim.fixtures), "hfa": sim.hfa,
             "iterations": iterations, "warnings": warnings}
 
 
-def _store(conn, sim: Simulation, seasons, members, transitions, hist, warnings, iterations, pairs) -> None:
+def _scored_rows(calcs: list[dict], season_of: dict) -> list[dict]:
+    return [{**c, "season": season_of[c["match_id"]]} for c in calcs if "xr_home" in c]
+
+
+def _store(conn, sim: Simulation, seasons, members, transitions, hist, warnings, iterations, pairs,
+           forecast=None) -> None:
     db.init(conn)  # databases from older versions get new tables (pairings)
     with db.transaction(conn):
         for table in ("match_calc", "team_history", "team_seasons", "transitions", "hfa_history", "pairings"):
@@ -233,3 +254,4 @@ def _store(conn, sim: Simulation, seasons, members, transitions, hist, warnings,
         db.set_meta(conn, "histogram", {"games": hist.n_games, "source": hist.source,
                                         "support": list(hist.support), "curve": hist.outcome_curve()})
         db.set_meta(conn, "seasons", seasons)
+        db.set_meta(conn, "forecast", forecast)

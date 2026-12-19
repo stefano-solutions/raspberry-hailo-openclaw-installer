@@ -2,14 +2,18 @@
 xG results? Used by the System page and `python3 -m xgelo status`.
 
 Every played match is scored with the forecast it had before kick-off. The Elo
-ratings of a forecast only know earlier matches; the result histogram that turns
-the Elo difference into probabilities is fitted on all matches, the scored ones
-included, so the numbers are slightly flattering. The yardstick is a forecast
-without Elo: every match gets the same average distribution of the scored matches.
+ratings of a forecast only know earlier matches. compute() scores two sets of
+forecasts: walk-forward (the result histogram is re-estimated at the start of every
+season from the earlier games only: what a live system would have said) and in-sample
+(the histogram of all games, as shown on the match pages). The yardstick is a
+forecast without Elo: every match gets the same average distribution of the scored
+matches; it knows the whole period, which makes the comparison conservative.
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+
+from . import config
 
 N = 4  # display buckets per team: 0, 1, 2, X (3 or more)
 
@@ -107,6 +111,31 @@ def calibration(items: list[Scored], bins: int = 10) -> list[dict]:
             b[2] += s.tendency == k
     return [{"lo": i / bins, "hi": (i + 1) / bins, "n": n, "mean": total / n, "freq": hits / n}
             for i, (n, total, hits) in enumerate(acc) if n]
+
+
+def start_season(played_seasons) -> int | None:
+    """First scored season: the first displayed one; databases that only hold earlier
+    seasons (CSV imports, tests) are scored after their first season."""
+    seasons = sorted(set(played_seasons))
+    if not seasons:
+        return None
+    return config.DISPLAY_FROM_SEASON if seasons[-1] >= config.DISPLAY_FROM_SEASON else seasons[0] + 1
+
+
+def to_json(rep: dict | None) -> dict | None:
+    if rep is None:
+        return None
+    return {"from_season": rep["from_season"], "total": asdict(rep["total"]),
+            "seasons": [[s, asdict(sc)] for s, sc in rep["seasons"]], "calibration": rep["calibration"]}
+
+
+def from_json(data) -> dict | None:
+    """Inverse of to_json; None for missing or malformed data."""
+    try:
+        return {"from_season": data["from_season"], "total": Scores(**data["total"]),
+                "seasons": [(s, Scores(**sc)) for s, sc in data["seasons"]], "calibration": data["calibration"]}
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def report(rows, from_season: int) -> dict | None:

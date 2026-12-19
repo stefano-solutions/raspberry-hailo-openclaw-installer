@@ -5,7 +5,7 @@ import unittest
 from collections import defaultdict
 from unittest import mock
 
-from xgelo import config, db, engine, model, promotions
+from xgelo import config, db, engine, evaluate, model, promotions
 from tests import synthetic
 
 
@@ -121,6 +121,45 @@ class EngineTest(unittest.TestCase):
         engine.compute(self.conn, log=lambda *_: None)
         after = self.conn.execute("SELECT team, elo FROM team_history ORDER BY seq").fetchall()
         self.assertEqual([tuple(r) for r in before], [tuple(r) for r in after])
+
+    def test_forecast_evaluation_is_stored(self):
+        stored = db.get_meta(self.conn, "forecast")
+        walk, inside = (evaluate.from_json(stored[k]) for k in ("walk_forward", "in_sample"))
+        played = self.conn.execute("SELECT COUNT(*) FROM matches WHERE is_result = 1 AND season >= 2015").fetchone()[0]
+        self.assertEqual((walk["from_season"], walk["total"].n), (2015, played))
+        self.assertEqual((inside["from_season"], inside["total"].n), (2015, played))
+        self.assertEqual([s for s, _ in walk["seasons"]], [2015, 2016])
+        self.assertNotEqual(walk["total"].rps, inside["total"].rps)   # different histograms
+        self.assertLess(walk["total"].rps, walk["total"].rps_base)     # Elo helps even without hindsight
+
+    def test_walk_forward_forecasts_never_see_later_results(self):
+        games = engine.load_games(self.conn)
+        seasons = sorted({g.season for g in games})
+        members = {s: set() for s in seasons}
+        for g in games:
+            members[g.season].update((g.home, g.away))
+        transitions = promotions.resolve(self.conn, seasons, members, lambda _: None)
+
+        def forecasts(changed=None, refit=True):
+            run = [g if g.id != changed else engine.Game(g.id, g.season, g.kickoff, g.home, g.away, True,
+                                                         g.xg_away + 2.0, g.xg_home) for g in games]
+            sim = engine.simulate(run, seasons, members, transitions, model.Histogram.default(), predict=True,
+                                  refit=refit)
+            return {c["match_id"]: (c["p_home"], c["p_draw"], c["buckets"]) for c in sim.calcs if "xr_home" in c}
+
+        last_2015 = max((g for g in games if g.season == 2015 and g.is_result), key=lambda g: (g.kickoff, g.id))
+        before, after = forecasts(), forecasts(changed=last_2015.id)
+        order = [g.id for g in games if g.is_result]
+        cut = order.index(last_2015.id)
+        for mid in order[:cut + 1]:   # everything up to the changed game itself: identical
+            self.assertEqual(before[mid], after[mid], mid)
+        self.assertTrue(any(before[mid] != after[mid] for mid in order[cut + 1:]))   # later ones learn from it
+        # the histogram really is re-estimated: from 2015 on the forecasts differ from the start histogram
+        fixed = forecasts(refit=False)
+        first_2014 = [g.id for g in games if g.is_result and g.season == 2014]
+        later = [g.id for g in games if g.is_result and g.season >= 2015]
+        self.assertTrue(all(before[mid] == fixed[mid] for mid in first_2014))
+        self.assertTrue(all(before[mid] != fixed[mid] for mid in later[:50]))
 
     def test_meta(self):
         self.assertEqual(db.get_meta(self.conn, "seasons"), [2014, 2015, 2016])
