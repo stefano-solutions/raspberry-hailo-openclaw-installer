@@ -4,12 +4,13 @@ import unittest
 from xgelo import teams
 from xgelo.sources import csvsource, season_of, understat
 
+# Same record shape as Understat's getLeagueData "dates" list (values invented).
 RAW = [
     {"id": "14001", "isResult": True,
      "h": {"id": "117", "title": "Bayern Munich", "short_title": "BAY"},
      "a": {"id": "129", "title": "Schalke 04", "short_title": "S04"},
      "goals": {"h": "8", "a": "0"}, "xG": {"h": "4.17083", "a": "0.474843"},
-     "datetime": "2020-09-18 18:30:00"},
+     "datetime": "2020-09-18 18:30:00", "forecast": {"w": "0.9612", "d": "0.0301", "l": "0.0087"}},
     {"id": "14002", "isResult": False,
      "h": {"id": "130", "title": "FC Cologne", "short_title": "FCK"},
      "a": {"id": "131", "title": "Hoffenheim", "short_title": "HOF"},
@@ -44,6 +45,37 @@ class UnderstatTest(unittest.TestCase):
     def test_missing_data_raises(self):
         with self.assertRaises(RuntimeError):
             understat.parse_embedded_dates("<html>nothing here</html>")
+
+
+class ProbeCommandTest(unittest.TestCase):
+    def run_probe(self, raw):
+        import contextlib
+        import io
+        from unittest import mock
+        from xgelo import __main__ as cli
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(understat, "fetch_season", return_value=raw), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(["probe", "--season", "2020"])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_probe_ok(self):
+        code, out, _ = self.run_probe(RAW)
+        self.assertEqual(code, 0)
+        self.assertIn("2 Spiele, 1 mit xG, 1 offen, 4 Vereine", out)
+        self.assertIn("FC Cologne", out)
+
+    def test_probe_reports_unknown_names(self):
+        raw = [dict(RAW[0], h={"id": "1", "title": "Phantasie FC", "short_title": "PHA"})]
+        code, out, err = self.run_probe(raw)
+        self.assertEqual(code, 1)
+        self.assertIn("UNBEKANNT", out)
+        self.assertIn("Phantasie FC", err)
+
+    def test_probe_empty_season(self):
+        code, _, err = self.run_probe([])
+        self.assertEqual(code, 2)
+        self.assertIn("keine Spiele", err)
 
 
 class CsvTest(unittest.TestCase):

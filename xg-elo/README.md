@@ -17,6 +17,7 @@ einer Webseite auf Port 8780.
 
 ```bash
 git clone <dieses Repository> && cd <Repository>/xg-elo
+python3 -m xgelo probe         # optional: testet Understat und die Vereinsnamen, speichert nichts
 ./deploy/install.sh            # fragt nach sudo, holt alle Daten, startet die Dienste
 ```
 
@@ -166,11 +167,13 @@ python3 -m xgelo update [--seasons 2020-2025 | --all]
                                              Understat holen, 2.-Liga-Tabellen ergänzen, neu rechnen
 python3 -m xgelo import-csv DATEI [--source NAME] [--no-compute]
 python3 -m xgelo compute                     nur neu rechnen
+python3 -m xgelo probe [--season 2025]       Understat testen, ohne zu speichern
 python3 -m xgelo status                      Überblick und Top 10
 python3 -m xgelo teams                       Vereinsschlüssel
 python3 -m xgelo serve [--host H] [--port P]
 ```
 
+`probe` gibt 1 zurück, wenn Vereinsnamen unbekannt sind (dann `xgelo/teams.py` ergänzen).
 `update` gibt 0 zurück, wenn alles geklappt hat. Bei 1 fehlten einzelne Saisons, bei 2
 kam gar nichts an, und die Datenbank bleibt dann unverändert.
 
@@ -192,7 +195,7 @@ Umgebungsvariablen. Für die Dienste trägt man sie in `~/.local/share/xgelo/xge
 ## Entwicklung
 
 ```bash
-python3 -m unittest discover -s tests -t .     # ca. 50 Tests, wenige Sekunden
+python3 -m unittest discover -s tests -t .     # 52 Tests, wenige Sekunden
 ```
 
 Die Tests nutzen **synthetische** Saisons (`tests/synthetic.py`). Die Vereine je Saison
@@ -204,6 +207,13 @@ sind echt, die xG-Werte zufällig. Damit sind geprüft:
 * Nullsumme je Spiel, HFA-Tagesupdate und Elo-Übernahme bei Auf- und Abstieg (kuratiert,
   OpenLigaDB-Reihenfolge, unbestätigt).
 * Alle Seiten und CSV-Schnittstellen, gzip und eine leere Datenbank.
+
+Zusätzlich lief der Understat-Parser gegen echte, mitgeschnittene Understat-Antworten
+(Premier League 2020/21, aus den Testdaten des Open-Source-Pakets `understatapi`), und
+zwar über beide Formate: `getLeagueData` und `datesData` in der Seite. Beide ergaben
+identische Spiele. Mit diesen echten xG-Werten liefen auch Berechnung und alle Seiten
+fehlerfrei. Gegen die laufende Understat-Seite für die Bundesliga wurde noch nicht
+getestet; das passiert beim ersten `probe` bzw. `update` auf dem Pi.
 
 Aufbau:
 

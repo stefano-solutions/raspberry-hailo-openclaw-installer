@@ -81,6 +81,34 @@ def cmd_update(args) -> int:
     return 0
 
 
+def cmd_probe(args) -> int:
+    """Fetch one season from Understat without touching the database: checks the
+    connection, the data format and the club-name mapping before the first import."""
+    from . import teams
+    from .sources import understat
+    season = args.season or current_season()
+    rows = understat.parse_matches(understat.fetch_season(season), season)
+    if not rows:
+        raise RuntimeError(f"Understat lieferte für {season}/{(season + 1) % 100:02d} keine Spiele")
+    played = [r for r in rows if r.is_result]
+    names = sorted({r.home_name for r in rows} | {r.away_name for r in rows})
+    unknown = [n for n in names if not teams.resolve(n)[3]]
+    print(f"Understat {season}/{(season + 1) % 100:02d}: {len(rows)} Spiele, {len(played)} mit xG, "
+          f"{len(rows) - len(played)} offen, {len(names)} Vereine")
+    print(f"Zeitraum: {min(r.kickoff for r in rows)[:10]} bis {max(r.kickoff for r in rows)[:10]}")
+    if played:
+        last = max(played, key=lambda r: r.kickoff)
+        print(f"Letztes Spiel mit xG: {last.kickoff[:10]} {teams.resolve(last.home_name)[1]} – "
+              f"{teams.resolve(last.away_name)[1]} xG {last.xg_home:.2f}:{last.xg_away:.2f}")
+    for n in names:
+        print(f"  {n:<28} -> {teams.resolve(n)[0]}{'   (UNBEKANNT)' if n in unknown else ''}")
+    if unknown:
+        print("Unbekannte Namen bitte in xgelo/teams.py ergänzen: " + ", ".join(unknown), file=sys.stderr)
+        return 1
+    print("OK – Format und Vereinsnamen passen.")
+    return 0
+
+
 def cmd_import_csv(args) -> int:
     from .sources import csvsource
     conn = db.connect(args.db)
@@ -142,6 +170,9 @@ def main(argv=None) -> int:
     u.add_argument("--seasons", help="z. B. 2020-2026 oder 2023,2024 (Startjahre)")
     u.add_argument("--all", action="store_true", help="alle Saisons ab XGELO_FIRST_SEASON neu holen")
     u.set_defaults(fn=cmd_update)
+    pr = sub.add_parser("probe", help="Understat testen, ohne etwas zu speichern")
+    pr.add_argument("--season", type=int, help="Startjahr, Standard: aktuelle Saison")
+    pr.set_defaults(fn=cmd_probe)
     c = sub.add_parser("import-csv", help="xG-Daten aus CSV importieren")
     c.add_argument("file")
     c.add_argument("--source", default="csv")
