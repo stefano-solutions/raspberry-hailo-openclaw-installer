@@ -57,6 +57,7 @@ python3 -m xgelo serve         # http://0.0.0.0:8780/
 | `/spiel/<id>` | Einzelnes Spiel: großes Wahrscheinlichkeitsraster, die komplette Rechnung (E, ΔElo, Normierung, HFA, Tilt) und der Elo-Verlauf beider Teams in dieser Saison. |
 | `/verein/<verein>` | Elo-Graph des Vereins mit Auf- und Abstiegen, Saisonbilanz und Spielliste. |
 | `/vorschau` | Offene Partien mit 1-X-2 und allen 16 xG-Ergebnis-Wahrscheinlichkeiten. |
+| `/duell` | **Jeder gegen jeden:** für jede Paarung der aktuellen 18 Bundesligisten das 4×4-Raster und 1-X-2 mit den Ratings von heute (`?heim=…&gast=…`), dazu die Matrix aller 306 Paarungen mit der Heimsieg-Wahrscheinlichkeit. |
 | `/tabelle` | Die Tabelle, wenn jedes Spiel mit seinem gerundeten xG-Ergebnis geendet hätte. |
 | `/aufstieg` | Welcher Aufsteiger welche Elo übernommen hat. |
 | `/system` | Methodik, aktuelle Parameter, Ergebnis-Histogramm, HFA-Verlauf und Prognosegüte (Trefferquote, RPS und Kalibrierung gegenüber einer Prognose ohne Elo, je Saison). |
@@ -73,6 +74,7 @@ Die Diagramme werden auf dem Server als SVG erzeugt. Ein kleines Skript zeigt be
 |---|---|
 | `/api/rangliste.csv?datum=…`, `/api/2024-05-01` | `Rank,Club,Country,Level,Elo,From,To` |
 | `/api/verein/fc-koeln.csv`, `/api/Koeln` | Elo-Historie als Intervalle `From`–`To` |
+| `/api/duelle.csv` | Jeder gegen jeden: alle Paarungen mit 1-X-2 und `R:0-0` … `R:X-X` |
 | `/api/spiele.csv?saison=2024` | Spiele mit xG, xG-Ergebnis, Elo, HFA, 1X2, `R:0-0` … `R:X-X`, ΔElo |
 | `/api/vorschau.csv`, `/api/Fixtures` | Offene Partien mit 1X2 und `R:0-0` … `R:X-X` |
 | `/api/status.json` | Zeitpunkt von Berechnung und letztem Abruf, HFA, Hinweise, `stale`/`overdue_matches` (Aktualität) |
@@ -204,7 +206,7 @@ Umgebungsvariablen. Für die Dienste trägt man sie in `~/.local/share/xgelo/xge
 ## Entwicklung
 
 ```bash
-python3 -m unittest discover -s tests -t .     # 67 Tests, wenige Sekunden
+python3 -m unittest discover -s tests -t .     # 72 Tests, wenige Sekunden
 ```
 
 Die Tests nutzen **synthetische** Saisons (`tests/synthetic.py`). Die Vereine je Saison

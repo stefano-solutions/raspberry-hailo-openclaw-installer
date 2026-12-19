@@ -111,6 +111,27 @@ CREATE TABLE IF NOT EXISTS hfa_history (
     date TEXT PRIMARY KEY,
     hfa  REAL NOT NULL                      -- value after the update of that day
 );
+
+-- Every ordered pairing of the current season's clubs with today's ratings
+-- ("jeder gegen jeden"); same forecast as for a scheduled game.
+CREATE TABLE IF NOT EXISTS pairings (
+    home        TEXT NOT NULL REFERENCES teams(key),
+    away        TEXT NOT NULL REFERENCES teams(key),
+    elo_home    REAL NOT NULL,
+    elo_away    REAL NOT NULL,
+    hfa         REAL NOT NULL,
+    dr          REAL NOT NULL,
+    e_home      REAL NOT NULL,
+    tilt_home   REAL NOT NULL,
+    tilt_away   REAL NOT NULL,
+    exp_total   REAL NOT NULL,
+    p_home      REAL NOT NULL,
+    p_draw      REAL NOT NULL,
+    p_away      REAL NOT NULL,
+    buckets     TEXT NOT NULL,              -- JSON 4x4 like match_calc
+    top_scores  TEXT NOT NULL,
+    PRIMARY KEY (home, away)
+);
 """
 
 

@@ -228,6 +228,24 @@ table.pg.big th { font-size: 13px; padding: 0 6px; }
 table.pg.big th.corner { font-size: 11px; font-weight: 500; white-space: nowrap; text-align: right; }
 table.pg.big td.c { width: 64px; height: 44px; font-size: 16px; border-radius: 6px; }
 
+/* duels: every pairing of the current clubs */
+table.duels { border-collapse: separate; border-spacing: 2px; font-size: 12.5px; }
+table.duels th, table.duels td { padding: 0; border: 0; background: none; }
+table.duels thead th { text-align: center; padding: 0 0 4px; font-size: 11px; }
+table.duels thead th a { color: var(--ink-2); text-decoration: none; }
+table.duels th.corner { text-align: left; font-weight: 500; white-space: nowrap; padding-right: 8px; }
+table.duels tbody th { font-weight: 400; white-space: nowrap; padding: 0 10px 0 0; text-align: left; }
+table.duels td.m { background: rgb(var(--heat) / calc(var(--p) * var(--heat-max))); border-radius: 4px; }
+table.duels td.m a { display: block; min-width: 32px; padding: 6px 0; text-align: center; color: var(--ink); text-decoration: none; }
+table.duels td.m:hover { box-shadow: inset 0 0 0 1px var(--ink-2); }
+table.duels td.m.hit { box-shadow: inset 0 0 0 2px var(--ink); font-weight: 700; }
+table.duels td.self { background: var(--bg-2); border-radius: 4px; }
+table.duels tbody th, table.duels th.corner { position: sticky; left: 0; z-index: 1; background: var(--bg); }
+table.duels tbody th a { color: var(--ink); }
+table.duels .short { display: none; }
+table.duels tbody tr:hover > td.m { background: rgb(var(--heat) / calc(var(--p) * var(--heat-max))); }
+form.inline a { font-size: 14px; }
+
 /* fixtures */
 table.fixtures-table { width: 100%; min-width: 1050px; }
 table.fixtures-table td { font-size: 13.5px; white-space: nowrap; }
@@ -340,6 +358,8 @@ svg.chart:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px;
   table.rank .opt, table.eval .opt { display: none; }
 }
 @media (max-width: 640px) {
+  table.duels .long { display: none; }
+  table.duels .short { display: inline; }
   body { font-size: 14.5px; }
   header.top { flex-wrap: wrap; gap: 4px 12px; padding: 8px 16px 6px; }
   header.top nav { width: 100%; margin: 0 -4px; }

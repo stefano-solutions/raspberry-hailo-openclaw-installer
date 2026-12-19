@@ -8,7 +8,8 @@ from ..model import round_half_up
 from . import charts, queries
 
 WEEKDAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
-NAV = [("/", "Rangliste"), ("/spiele", "Spiele"), ("/vorschau", "Vorschau"), ("/tabelle", "xG-Tabelle"),
+NAV = [("/", "Rangliste"), ("/spiele", "Spiele"), ("/vorschau", "Vorschau"), ("/duell", "Duelle"),
+       ("/tabelle", "xG-Tabelle"),
        ("/aufstieg", "Auf- & Abstieg"), ("/system", "System"), ("/api", "API")]
 BUCKETS = config.BUCKET_LABELS
 
@@ -451,6 +452,64 @@ def fixtures_page(conn, meta: dict) -> str:
     return page("Vorschau", body, "/vorschau", meta)
 
 
+def duel_page(conn, meta: dict, home: str | None, away: str | None) -> str:
+    pairs = queries.pairings(conn)
+    if not pairs:
+        body = ('<section class="head"><h1>Duelle</h1></section><p class="empty">Noch nicht berechnet – '
+                'nach dem nächsten <code>python3 -m xgelo update</code> bzw. <code>compute</code> erscheinen hier '
+                'alle Paarungen.</p>')
+        return page("Duelle", body, "/duell", meta)
+    by = {(p["home"], p["away"]): p for p in pairs}
+    elo = {p["home"]: p["elo_home"] for p in pairs}
+    names = {p["home"]: (p["home_name"], p["home_short"]) for p in pairs}
+    clubs = sorted(elo, key=lambda k: (-elo[k], names[k][0]))
+    if (home, away) not in by:
+        home, away = clubs[0], clubs[1]
+    d = {**by[(home, away)], "xr_home": None}
+    options = [(k, f"{names[k][0]} ({num(elo[k])})") for k in clubs]
+    form = (f'<form class="inline" method="get" action="/duell"><label>Heim {select("heim", options, home)}</label>'
+            f'<label>Gast {select("gast", options, away)}</label><button type="submit">Anzeigen</button>'
+            f'<a href="/duell?heim={h(away)}&amp;gast={h(home)}">Heimrecht tauschen</a></form>')
+    real = conn.execute("SELECT id, kickoff FROM matches WHERE home = ? AND away = ? AND is_result = 0 "
+                        "ORDER BY kickoff LIMIT 1", (home, away)).fetchone()
+    fixture = (f' · angesetzt am <a href="/spiel/{h(real["id"])}">{date_de(real["kickoff"])}</a>' if real else "")
+    top = " · ".join(f"{a}:{b} ({pct(p)})" for a, b, p in d["top_scores"])
+    detail = f"""<div class="cols even"><section class="card" id="detail"><h2>{h(d["home_name"])} – {h(d["away_name"])}</h2>
+<p class="muted">Mit den Ratings von heute{fixture}</p>
+{prob_grid(d["buckets"], big=True)}
+{outcome_bar(d["p_home"], d["p_draw"], d["p_away"])}
+<p class="legend">Heimsieg {pct(d["p_home"])} · Remis {pct(d["p_draw"])} · Auswärtssieg {pct(d["p_away"])} ·
+Elo-Erwartung {pct(d["e_home"])}<br>Wahrscheinlichste xG-Ergebnisse: {top}</p></section>
+<section class="card"><h2>Berechnung</h2>{_calc_table(d)}</section></div>"""
+    head_cells = "".join(f'<th class="n" title="{h(names[a][0])}"><a href="/verein/{h(a)}">{h(names[a][1])}</a></th>'
+                         for a in clubs)
+    trs = []
+    for hk in clubs:
+        cells = []
+        for ak in clubs:
+            if hk == ak:
+                cells.append('<td class="self"></td>')
+                continue
+            p = by[(hk, ak)]
+            sel = " hit" if (hk, ak) == (home, away) else ""
+            cells.append(f'<td class="m{sel}" style="--p:{p["p_home"]:.3f}"><a href="/duell?heim={h(hk)}&amp;gast={h(ak)}" '
+                         f'title="{h(names[hk][0])} – {h(names[ak][0])}: Heimsieg {pct(p["p_home"])}, Remis '
+                         f'{pct(p["p_draw"])}, Auswärtssieg {pct(p["p_away"])}">{round_half_up(p["p_home"] * 100)}</a></td>')
+        trs.append(f'<tr><th scope="row"><a href="/verein/{h(hk)}"><span class="long">{h(names[hk][0])}</span>'
+                   f'<span class="short" title="{h(names[hk][0])}">{h(names[hk][1])}</span></a></th>{"".join(cells)}</tr>')
+    matrix = (f'<div class="scroll"><table class="duels"><thead><tr><th class="corner">Heim ↓ · Gast →</th>{head_cells}'
+              f'</tr></thead><tbody>{"".join(trs)}</tbody></table></div>')
+    body = f"""<section class="head"><h1>Duelle</h1>
+<p class="sub">Jeder gegen jeden: alle {len(pairs)} Paarungen der {len(clubs)} aktuellen Bundesligisten mit den Ratings von
+heute, Heimvorteil {num(d["hfa"])} · <a href="/api/duelle.csv">CSV</a></p>{form}</section>
+{detail}
+<section class="card"><h2>Jeder gegen jeden</h2>
+<p class="legend">Zeile = Heim, Spalte = Gast, sortiert nach Elo. Zahl und Farbe: Wahrscheinlichkeit eines Heimsiegs nach
+xG-Ergebnis in Prozent. Ein Klick zeigt alle 16 xG-Ergebnisse der Paarung.</p>
+{matrix}</section>"""
+    return page("Duelle", body, "/duell", meta)
+
+
 def table_page(conn, meta: dict, season: str | None) -> str:
     seasons = queries.seasons(conn)
     if not seasons:
@@ -703,6 +762,9 @@ def api_page(meta: dict) -> str:
 <td>Alle Spiele (<code>?saison=2020</code>): xG, xG-Ergebnis, Elo vorher, HFA, Wahrscheinlichkeiten, ΔElo</td></tr>
 <tr><td><a href="/api/vorschau.csv"><code>/api/vorschau.csv</code></a> · <a href="/api/Fixtures"><code>/api/Fixtures</code></a></td>
 <td>Offene Partien mit 1X2 und den 16 xG-Ergebnis-Wahrscheinlichkeiten (R:0-0 … R:X-X)</td></tr>
-<tr><td><a href="/api/status.json"><code>/api/status.json</code></a></td><td>Zeitpunkt der Berechnung, HFA, Hinweise</td></tr>
+<tr><td><a href="/api/duelle.csv"><code>/api/duelle.csv</code></a></td>
+<td>Jeder gegen jeden: alle Paarungen der aktuellen Vereine mit den Ratings von heute, 1X2 und R:0-0 … R:X-X</td></tr>
+<tr><td><a href="/api/status.json"><code>/api/status.json</code></a></td><td>Zeitpunkt von Berechnung und letztem Abruf,
+HFA, Hinweise, Aktualität (<code>stale</code>, <code>overdue_matches</code>)</td></tr>
 </tbody></table></article>"""
     return page("API", body, "/api", meta)

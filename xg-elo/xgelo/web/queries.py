@@ -1,6 +1,7 @@
 """Read-only database queries used by the pages and the CSV API."""
 
 import json
+import sqlite3
 from datetime import date, datetime, timedelta, timezone
 
 from .. import config, db, evaluate
@@ -216,6 +217,18 @@ def history_intervals(conn, key: str) -> list[dict]:
         to = (date.fromisoformat(nxt) - timedelta(days=1)).isoformat() if nxt else date.today().isoformat()
         rows.append({"elo": h["elo"], "from": h["date"], "to": max(to, h["date"])})
     return rows
+
+
+def pairings(conn) -> list[dict]:
+    """All ordered pairings of the current clubs (see engine.pairings)."""
+    try:
+        rows = conn.execute(
+            "SELECT p.*, th.name AS home_name, th.short AS home_short, ta.name AS away_name, "
+            "ta.short AS away_short FROM pairings p JOIN teams th ON th.key = p.home "
+            "JOIN teams ta ON ta.key = p.away").fetchall()
+    except sqlite3.OperationalError:  # database from an older version: filled by the next compute
+        return []
+    return [_calc_row(r) for r in rows]
 
 
 def _utc(text: str | None) -> datetime | None:

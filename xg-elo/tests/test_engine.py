@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import unittest
@@ -95,6 +96,25 @@ class EngineTest(unittest.TestCase):
         for r in rows:
             self.assertIsNone(r["xr_home"])
             self.assertAlmostEqual(r["p_home"] + r["p_draw"] + r["p_away"], 1.0)
+
+    def test_pairings_cover_every_current_club_pair(self):
+        clubs = {r[0] for r in self.conn.execute("SELECT team FROM team_seasons WHERE season = 2016")}
+        rows = self.conn.execute("SELECT * FROM pairings").fetchall()
+        self.assertEqual(len(rows), 18 * 17)
+        self.assertEqual({(r["home"], r["away"]) for r in rows}, {(a, b) for a in clubs for b in clubs if a != b})
+        for r in rows:
+            self.assertAlmostEqual(r["p_home"] + r["p_draw"] + r["p_away"], 1.0)
+            self.assertAlmostEqual(sum(map(sum, json.loads(r["buckets"]))), 1.0)
+
+    def test_pairings_equal_the_forecast_of_scheduled_games(self):
+        fixtures = self.conn.execute(
+            "SELECT m.home, m.away, c.* FROM matches m JOIN match_calc c ON c.match_id = m.id "
+            "WHERE m.is_result = 0").fetchall()
+        for f in fixtures:
+            p = self.conn.execute("SELECT * FROM pairings WHERE home = ? AND away = ?", (f["home"], f["away"])).fetchone()
+            for col in ("elo_home", "elo_away", "hfa", "dr", "p_home", "p_draw", "p_away", "exp_total"):
+                self.assertAlmostEqual(p[col], f[col], places=9, msg=col)
+            self.assertEqual(json.loads(p["buckets"]), json.loads(f["buckets"]))
 
     def test_compute_is_deterministic(self):
         before = self.conn.execute("SELECT team, elo FROM team_history ORDER BY seq").fetchall()

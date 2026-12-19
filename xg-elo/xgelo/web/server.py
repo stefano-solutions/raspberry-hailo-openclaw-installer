@@ -99,6 +99,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.html(render.matches_page(conn, meta, q.get("saison"), q.get("verein")))
         if path == "/vorschau":
             return self.html(render.fixtures_page(conn, meta))
+        if path == "/duell":
+            return self.html(render.duel_page(conn, meta, q.get("heim"), q.get("gast")))
         if path == "/tabelle":
             return self.html(render.table_page(conn, meta, q.get("saison")))
         if path == "/aufstieg":
@@ -147,7 +149,7 @@ class Handler(BaseHTTPRequestHandler):
                                         for r in rows], ["Rank", "Club", "Country", "Level", "Elo", "From", "To"]),
                              csv_type)
         m = re.fullmatch(r"verein/([a-z0-9-]+)\.csv", rest)
-        if m or (rest and "/" not in rest and rest not in ("spiele.csv", "vorschau.csv", "Fixtures")):
+        if m or (rest and "/" not in rest and rest not in ("spiele.csv", "vorschau.csv", "Fixtures", "duelle.csv")):
             key = m.group(1) if m else teams.resolve(rest)[0]
             t = queries.team(conn, key)
             if t is None:
@@ -166,6 +168,16 @@ class Handler(BaseHTTPRequestHandler):
                              *[_r(v, 4) for v in b], _r(r["delta"], 2)])
             header = ["Date", "Home", "Away", "xG_Home", "xG_Away", "xR_Home", "xR_Away", "Elo_Home", "Elo_Away",
                       "HFA", "EloPct", "P_Home", "P_Draw", "P_Away", *BUCKET_KEYS, "dElo"]
+            return self.send(200, _csv(rows, header), csv_type)
+        if rest == "duelle.csv":
+            rows = []
+            for r in sorted(queries.pairings(conn), key=lambda r: (r["home_name"], r["away_name"])):
+                b = [v for row in r["buckets"] for v in row]
+                rows.append([r["home_name"], r["away_name"], _r(r["elo_home"], 1), _r(r["elo_away"], 1),
+                             _r(r["hfa"], 1), _r(r["e_home"], 4), _r(r["p_home"], 4), _r(r["p_draw"], 4),
+                             _r(r["p_away"], 4), *[_r(v, 4) for v in b]])
+            header = ["Home", "Away", "Elo_Home", "Elo_Away", "HFA", "EloPct", "P_Home", "P_Draw", "P_Away",
+                      *BUCKET_KEYS]
             return self.send(200, _csv(rows, header), csv_type)
         if rest in ("vorschau.csv", "Fixtures"):
             rows = []

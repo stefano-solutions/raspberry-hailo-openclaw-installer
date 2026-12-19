@@ -48,7 +48,8 @@ class PagesTest(unittest.TestCase):
         paths = ["/", "/?datum=2015-03-01", "/spiele", "/spiele?saison=2014", "/spiele?saison=alle&verein=fc-koeln",
                  "/spiele?saison=kaputt", f"/spiel/{MATCH_ID}", f"/spiel/{FIXTURE_ID}", "/verein/bayern-muenchen",
                  "/verein/fc-koeln?ab=alle", "/vorschau", "/tabelle", "/tabelle?saison=2015", "/aufstieg",
-                 "/system", "/api"]
+                 "/system", "/api", "/duell", "/duell?heim=fc-koeln&gast=bayern-muenchen",
+                 "/duell?heim=kaputt&gast=bayern-muenchen", "/duell?heim=fc-koeln&gast=fc-koeln"]
         for p in paths:
             status, headers, body = get(p)
             self.assertEqual(status, 200, p)
@@ -83,6 +84,37 @@ class PagesTest(unittest.TestCase):
     def test_stale_banner_on_every_page(self):
         for p in ("/", "/system", "/spiele"):
             self.assertIn("Daten nicht aktuell", get(p)[2].decode(), p)
+
+    def test_duel_page(self):
+        text = get("/duell?heim=fc-koeln&gast=bayern-muenchen")[2].decode()
+        self.assertIn("1. FC Köln – FC Bayern München", text)
+        self.assertEqual(len(re.findall(r'<td class="m( hit)?"', text)), 18 * 17)
+        self.assertEqual(len(re.findall(r'<td class="m hit"', text)), 1)
+        self.assertIn('href="/duell?heim=bayern-muenchen&amp;gast=fc-koeln"', text)   # swap home advantage
+        self.assertIn('<td class="c', text)   # the 4x4 grid of the selected pairing
+        default = get("/duell?heim=fc-koeln&gast=fc-koeln")[2].decode()   # invalid pair: top two clubs
+        self.assertEqual(len(re.findall(r'<td class="m hit"', default)), 1)
+
+    def test_duel_page_before_first_compute_with_pairings(self):
+        import shutil
+        import sqlite3
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "old.sqlite")
+            src = sqlite3.connect(SRV.RequestHandlerClass.db_path)
+            dst = sqlite3.connect(path)
+            src.backup(dst)
+            src.close()
+            dst.execute("DROP TABLE pairings")
+            dst.commit()
+            dst.close()
+            from xgelo import db
+            from xgelo.web import queries, render
+            conn = db.connect(path, readonly=True)
+            try:
+                self.assertEqual(queries.pairings(conn), [])
+                self.assertIn("Noch nicht berechnet", render.duel_page(conn, queries.meta(conn), None, None))
+            finally:
+                conn.close()
 
     def test_not_found(self):
         for p in ("/nix", "/verein/gibt-es-nicht", "/spiel/us:0", "/static/../server.py", "/static/%2e%2e/server.py"):
@@ -137,6 +169,14 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(len(fx), 1 + 36)
         for r in fx[1:]:
             self.assertAlmostEqual(sum(float(x) for x in r[7:]), 1.0, places=2)
+
+    def test_duels_csv(self):
+        rows = self.rows("/api/duelle.csv")
+        self.assertEqual(rows[0][:9], ["Home", "Away", "Elo_Home", "Elo_Away", "HFA", "EloPct", "P_Home", "P_Draw",
+                                       "P_Away"])
+        self.assertEqual(len(rows), 1 + 18 * 17)
+        for r in rows[1:]:
+            self.assertAlmostEqual(sum(float(x) for x in r[9:]), 1.0, places=2)
 
     def test_status(self):
         data = json.loads(get("/api/status.json")[2])

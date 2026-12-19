@@ -130,6 +130,24 @@ def simulate(games: list[Game], seasons: list[int], members: dict, transitions: 
     return sim
 
 
+def pairings(sim: Simulation, clubs, hist: model.Histogram) -> list[dict]:
+    """Forecast for every ordered pairing of clubs with the final ratings, tilts and
+    HFA of the simulation - exactly what a scheduled game between them would get."""
+    out = []
+    for home in clubs:
+        for away in clubs:
+            if home == away:
+                continue
+            eh, ea = sim.elo[home], sim.elo[away]
+            th, ta = sim.tilt[home], sim.tilt[away]
+            dr = eh - ea + sim.hfa
+            row = {"home": home, "away": away, "elo_home": eh, "elo_away": ea, "hfa": sim.hfa, "dr": dr,
+                   "e_home": model.expected(dr), "tilt_home": th, "tilt_away": ta}
+            row.update(model.predict(dr, th, ta, hist))
+            out.append(row)
+    return out
+
+
 def compute(conn, log=print) -> dict:
     games = load_games(conn)
     if not games:
@@ -164,17 +182,25 @@ def compute(conn, log=print) -> dict:
         previous = dict(sim.elo)
 
     sim = simulate(games, seasons, members, transitions, hist, predict=True, names=names)
-    _store(conn, sim, seasons, members, transitions, hist, warnings, iterations)
+    pairs = pairings(sim, sorted(members[seasons[-1]]), hist)
+    _store(conn, sim, seasons, members, transitions, hist, warnings, iterations, pairs)
     played = sum(1 for c in sim.calcs if "xr_home" in c)
     log(f"Berechnet: {played} Spiele, {len(sim.fixtures)} offene Partien, HFA {sim.hfa:.1f}")
     return {"games": played, "fixtures": len(sim.fixtures), "hfa": sim.hfa,
             "iterations": iterations, "warnings": warnings}
 
 
-def _store(conn, sim: Simulation, seasons, members, transitions, hist, warnings, iterations) -> None:
+def _store(conn, sim: Simulation, seasons, members, transitions, hist, warnings, iterations, pairs) -> None:
+    db.init(conn)  # databases from older versions get new tables (pairings)
     with db.transaction(conn):
-        for table in ("match_calc", "team_history", "team_seasons", "transitions", "hfa_history"):
+        for table in ("match_calc", "team_history", "team_seasons", "transitions", "hfa_history", "pairings"):
             conn.execute(f"DELETE FROM {table}")
+        conn.executemany(
+            "INSERT INTO pairings(home, away, elo_home, elo_away, hfa, dr, e_home, tilt_home, tilt_away, "
+            "exp_total, p_home, p_draw, p_away, buckets, top_scores) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            [(p["home"], p["away"], p["elo_home"], p["elo_away"], p["hfa"], p["dr"], p["e_home"], p["tilt_home"],
+              p["tilt_away"], p["exp_total"], p["p_home"], p["p_draw"], p["p_away"], json.dumps(p["buckets"]),
+              json.dumps(p["top_scores"])) for p in pairs])
         for c in sim.calcs:
             conn.execute(
                 "INSERT INTO match_calc(match_id, elo_home, elo_away, hfa, dr, e_home, tilt_home, "
