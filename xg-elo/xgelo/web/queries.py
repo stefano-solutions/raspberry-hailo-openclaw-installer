@@ -1,0 +1,226 @@
+"""Read-only database queries used by the pages and the CSV API."""
+
+import json
+from datetime import date, timedelta
+
+from .. import config, db
+from ..sources import season_of
+
+
+def _season_label(s: int) -> str:
+    return f"{s}/{(s + 1) % 100:02d}"
+
+
+def seasons(conn) -> list[int]:
+    return [r[0] for r in conn.execute("SELECT DISTINCT season FROM team_seasons ORDER BY season")]
+
+
+def last_data_date(conn) -> str:
+    row = conn.execute("SELECT MAX(date) FROM team_history").fetchone()
+    return row[0] or date.today().isoformat()
+
+
+def team_names(conn) -> dict[str, dict]:
+    return {r["key"]: dict(r) for r in conn.execute("SELECT key, name, short FROM teams")}
+
+
+def ranking(conn, on: str | None = None) -> list[dict]:
+    on = on or date.today().isoformat()
+    season = season_of(on)
+    available = seasons(conn)
+    if not available:
+        return []
+    if season not in available:
+        season = max([s for s in available if s <= season] or [available[0]])
+    names = team_names(conn)
+    rows = []
+    for (team,) in conn.execute("SELECT team FROM team_seasons WHERE season = ?", (season,)):
+        hist = conn.execute(
+            "SELECT date, elo, tilt, kind, match_id FROM team_history WHERE team = ? AND date <= ? "
+            "ORDER BY seq DESC LIMIT 11", (team, on)).fetchall()
+        if not hist:
+            continue
+        last = hist[0]
+        delta = None
+        last_match = next((h for h in hist if h["kind"] == "match"), None)
+        if last_match is not None:
+            c = conn.execute("SELECT m.home, c.delta FROM match_calc c JOIN matches m ON m.id = c.match_id "
+                             "WHERE c.match_id = ?", (last_match["match_id"],)).fetchone()
+            if c is not None:
+                delta = c["delta"] if c["home"] == team else -c["delta"]
+        nxt = conn.execute("SELECT MIN(date) FROM team_history WHERE team = ? AND date > ?", (team, on)).fetchone()[0]
+        until = (date.fromisoformat(nxt) - timedelta(days=1)).isoformat() if nxt else max(on, date.today().isoformat())
+        rows.append({
+            "key": team, "name": names[team]["name"], "short": names[team]["short"],
+            "elo": last["elo"], "tilt": last["tilt"], "since": last["date"], "until": until, "delta": delta,
+            "spark": [h["elo"] for h in reversed(hist)],
+        })
+    rows.sort(key=lambda r: -r["elo"])
+    for i, r in enumerate(rows):
+        r["rank"] = i + 1
+    return rows
+
+
+def _calc_row(r) -> dict:
+    d = dict(r)
+    for k in ("buckets", "top_scores"):
+        if d.get(k):
+            d[k] = json.loads(d[k])
+    return d
+
+
+MATCH_SELECT = """
+SELECT m.id, m.season, m.kickoff, m.home, m.away, m.is_result, m.xg_home, m.xg_away,
+       th.name AS home_name, th.short AS home_short, ta.name AS away_name, ta.short AS away_short,
+       c.elo_home, c.elo_away, c.hfa, c.dr, c.e_home, c.tilt_home, c.tilt_away, c.exp_total,
+       c.p_home, c.p_draw, c.p_away, c.buckets, c.top_scores, c.xr_home, c.xr_away, c.result,
+       c.d_1x2, c.norm, c.delta, c.elo_home_post, c.elo_away_post
+FROM matches m
+JOIN teams th ON th.key = m.home
+JOIN teams ta ON ta.key = m.away
+LEFT JOIN match_calc c ON c.match_id = m.id
+"""
+
+
+def matches(conn, season: int | None = None, team: str | None = None, played: bool | None = None) -> list[dict]:
+    where, args = ["m.season >= ?"], [config.FIRST_SEASON]
+    if season is not None:
+        where.append("m.season = ?")
+        args.append(season)
+    if team:
+        where.append("(m.home = ? OR m.away = ?)")
+        args += [team, team]
+    if played is not None:
+        where.append("m.is_result = ?")
+        args.append(1 if played else 0)
+    rows = conn.execute(MATCH_SELECT + " WHERE " + " AND ".join(where) + " ORDER BY m.kickoff, m.id",
+                        args).fetchall()
+    return [_calc_row(r) for r in rows]
+
+
+def with_matchdays(rows: list[dict]) -> list[dict]:
+    """Understat has no round numbers: a match gets the round after the more
+    advanced of both clubs (exact for regular weeks, approximate for
+    re-scheduled games). Rows must be one complete season in kickoff order."""
+    count: dict[str, int] = {}
+    for r in rows:
+        md = max(count.get(r["home"], 0), count.get(r["away"], 0)) + 1
+        r["matchday"] = md
+        count[r["home"]] = count[r["away"]] = md
+    return rows
+
+
+def match(conn, match_id: str) -> dict | None:
+    row = conn.execute(MATCH_SELECT + " WHERE m.id = ?", (match_id,)).fetchone()
+    return _calc_row(row) if row else None
+
+
+def team(conn, key: str) -> dict | None:
+    info = conn.execute("SELECT key, name, short FROM teams WHERE key = ?", (key,)).fetchone()
+    if info is None:
+        return None
+    hist = [dict(r) for r in conn.execute(
+        "SELECT date, seq, elo, tilt, kind, match_id, note FROM team_history WHERE team = ? ORDER BY seq",
+        (key,))]
+    if not hist:
+        return None
+    member = [r[0] for r in conn.execute("SELECT season FROM team_seasons WHERE team = ? ORDER BY season", (key,))]
+    best = max(hist, key=lambda h: h["elo"])
+    worst = min(hist, key=lambda h: h["elo"])
+    return {"key": key, "name": info["name"], "short": info["short"], "history": hist,
+            "seasons": member, "best": best, "worst": worst, "current": hist[-1]}
+
+
+def team_season_summary(conn, key: str) -> list[dict]:
+    out = []
+    for (season,) in conn.execute("SELECT season FROM team_seasons WHERE team = ? ORDER BY season", (key,)):
+        rows = matches(conn, season=season, team=key, played=True)
+        if not rows:
+            out.append({"season": season, "games": 0})
+            continue
+        s = {"season": season, "games": len(rows), "w": 0, "d": 0, "l": 0, "xgf": 0.0, "xga": 0.0,
+             "pts": 0}
+        first, last = rows[0], rows[-1]
+        s["elo_start"] = first["elo_home"] if first["home"] == key else first["elo_away"]
+        s["elo_end"] = last["elo_home_post"] if last["home"] == key else last["elo_away_post"]
+        for r in rows:
+            home = r["home"] == key
+            gf, ga = (r["xr_home"], r["xr_away"]) if home else (r["xr_away"], r["xr_home"])
+            s["xgf"] += r["xg_home"] if home else r["xg_away"]
+            s["xga"] += r["xg_away"] if home else r["xg_home"]
+            if gf > ga:
+                s["w"] += 1
+                s["pts"] += 3
+            elif gf == ga:
+                s["d"] += 1
+                s["pts"] += 1
+            else:
+                s["l"] += 1
+        out.append(s)
+    return out
+
+
+def xg_table(conn, season: int) -> list[dict]:
+    """League table if the rounded xG results had been the real results."""
+    table: dict[str, dict] = {}
+    names = team_names(conn)
+    for (t,) in conn.execute("SELECT team FROM team_seasons WHERE season = ?", (season,)):
+        table[t] = {"key": t, "name": names[t]["name"], "games": 0, "w": 0, "d": 0, "l": 0,
+                    "gf": 0, "ga": 0, "xgf": 0.0, "xga": 0.0, "pts": 0}
+    for r in matches(conn, season=season, played=True):
+        for t, gf, ga, xf, xa in ((r["home"], r["xr_home"], r["xr_away"], r["xg_home"], r["xg_away"]),
+                                  (r["away"], r["xr_away"], r["xr_home"], r["xg_away"], r["xg_home"])):
+            row = table[t]
+            row["games"] += 1
+            row["gf"] += gf
+            row["ga"] += ga
+            row["xgf"] += xf
+            row["xga"] += xa
+            if gf > ga:
+                row["w"] += 1
+                row["pts"] += 3
+            elif gf == ga:
+                row["d"] += 1
+                row["pts"] += 1
+            else:
+                row["l"] += 1
+    rows = sorted(table.values(), key=lambda r: (-r["pts"], -(r["gf"] - r["ga"]), -r["gf"], r["name"]))
+    for i, r in enumerate(rows):
+        r["rank"] = i + 1
+    return rows
+
+
+def transitions(conn) -> list[dict]:
+    names = team_names(conn)
+    out = []
+    for r in conn.execute("SELECT * FROM transitions ORDER BY season DESC, promoted_pos"):
+        d = dict(r)
+        d["promoted_name"] = names[d["promoted"]]["name"]
+        d["relegated_name"] = names[d["relegated"]]["name"] if d["relegated"] else None
+        out.append(d)
+    return out
+
+
+def hfa_history(conn) -> list[tuple[str, float]]:
+    return [(r[0], r[1]) for r in conn.execute("SELECT date, hfa FROM hfa_history ORDER BY date")]
+
+
+def history_intervals(conn, key: str) -> list[dict]:
+    """ClubElo API style: rating valid From..To (inclusive)."""
+    hist = conn.execute("SELECT date, elo FROM team_history WHERE team = ? ORDER BY seq", (key,)).fetchall()
+    rows = []
+    for i, h in enumerate(hist):
+        if i + 1 < len(hist) and hist[i + 1]["date"] == h["date"]:
+            continue
+        nxt = next((x["date"] for x in hist[i + 1:] if x["date"] > h["date"]), None)
+        to = (date.fromisoformat(nxt) - timedelta(days=1)).isoformat() if nxt else date.today().isoformat()
+        rows.append({"elo": h["elo"], "from": h["date"], "to": max(to, h["date"])})
+    return rows
+
+
+def meta(conn) -> dict:
+    return {k: db.get_meta(conn, k) for k in ("hfa", "computed_at", "imported_at", "warnings",
+                                               "iterations", "histogram", "seasons")}
+
+
+season_label = _season_label

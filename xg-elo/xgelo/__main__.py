@@ -1,0 +1,166 @@
+"""Command line: python3 -m xgelo <command>"""
+
+import argparse
+import sys
+from datetime import date
+
+from . import config, db, engine
+from .sources import season_of, store_matches
+
+
+def _seasons_arg(text: str) -> list[int]:
+    if "-" in text:
+        a, b = text.split("-", 1)
+        return list(range(int(a), int(b) + 1))
+    return [int(x) for x in text.split(",")]
+
+
+def current_season() -> int:
+    return season_of(date.today().isoformat())
+
+
+def cmd_init(args) -> int:
+    conn = db.connect(args.db)
+    db.init(conn)
+    print(f"Datenbank bereit: {args.db}")
+    return 0
+
+
+def _fetch_second_division(conn, log) -> None:
+    """Fetch final 2. Bundesliga tables for transitions not covered by the curated file."""
+    from . import promotions
+    from .sources import openligadb
+    curated = promotions.load_curated()
+    seasons = [r[0] for r in conn.execute("SELECT DISTINCT season FROM matches ORDER BY season")]
+    for season in seasons:
+        prev = season - 1
+        if prev not in seasons or season in curated:
+            continue
+        if conn.execute("SELECT 1 FROM second_division WHERE season = ?", (prev,)).fetchone():
+            continue
+        try:
+            names = openligadb.fetch_second_division_table(prev)
+        except Exception as exc:  # network or format problem: keep going, engine warns
+            log(f"OpenLigaDB 2. Liga {prev}/{(prev + 1) % 100:02d} nicht verfügbar: {exc}")
+            continue
+        with db.transaction(conn):
+            conn.executemany(
+                "INSERT OR REPLACE INTO second_division(season, position, team, source) VALUES(?,?,?,?)",
+                [(prev, i + 1, n, "openligadb") for i, n in enumerate(names)])
+        log(f"OpenLigaDB 2. Liga {prev}/{(prev + 1) % 100:02d}: {len(names)} Vereine")
+
+
+def cmd_update(args) -> int:
+    from .sources import understat
+    conn = db.connect(args.db)
+    db.init(conn)
+    now = current_season()
+    if args.seasons:
+        seasons = _seasons_arg(args.seasons)
+    elif args.all or not conn.execute("SELECT 1 FROM matches LIMIT 1").fetchone():
+        seasons = list(range(config.FIRST_SEASON, now + 1))
+    else:
+        # Normal run: current season; in July/August also the previous one (late corrections).
+        seasons = [now - 1, now] if date.today().month in (7, 8) else [now]
+    rows, failed = understat.import_seasons(seasons)
+    if not rows:
+        print("Keine Daten von Understat erhalten – Datenbank unverändert. Netzwerk/Erreichbarkeit von "
+              "understat.com prüfen oder Daten per 'import-csv' laden.", file=sys.stderr)
+        return 2
+    with db.transaction(conn):
+        stats = store_matches(conn, rows)
+        db.set_meta(conn, "imported_at", date.today().isoformat())
+    print(f"Import: {stats['inserted']} neu, {stats['updated']} geändert, {stats['unchanged']} unverändert")
+    if stats["unknown_names"]:
+        print("Unbekannte Vereinsnamen (Anzeige 1:1): " + ", ".join(stats["unknown_names"]))
+    _fetch_second_division(conn, print)
+    engine.compute(conn)
+    if failed:
+        print("Nicht geladen: " + ", ".join(f"{s}/{(s + 1) % 100:02d}" for s in failed), file=sys.stderr)
+        return 1
+    return 0
+
+
+def cmd_import_csv(args) -> int:
+    from .sources import csvsource
+    conn = db.connect(args.db)
+    db.init(conn)
+    with open(args.file, encoding="utf-8-sig") as fh:
+        rows = csvsource.parse_csv(fh.read(), source=args.source)
+    with db.transaction(conn):
+        stats = store_matches(conn, rows)
+    print(f"CSV-Import: {stats['inserted']} neu, {stats['updated']} geändert, {stats['unchanged']} unverändert")
+    if not args.no_compute:
+        engine.compute(conn)
+    return 0
+
+
+def cmd_compute(args) -> int:
+    conn = db.connect(args.db)
+    db.init(conn)
+    engine.compute(conn)
+    return 0
+
+
+def cmd_status(args) -> int:
+    conn = db.connect(args.db, readonly=True)
+    n = conn.execute("SELECT COUNT(*), SUM(is_result) FROM matches").fetchone()
+    print(f"Datenbank: {args.db}")
+    print(f"Spiele: {n[0]} gesamt, {n[1] or 0} mit xG")
+    for key in ("imported_at", "computed_at", "hfa", "iterations"):
+        print(f"{key}: {db.get_meta(conn, key)}")
+    for w in db.get_meta(conn, "warnings", []) or []:
+        print("WARNUNG:", w)
+    from .web import queries
+    for row in queries.ranking(conn)[:10]:
+        print(f"{row['rank']:>2}. {row['name']:<28} {row['elo']:7.1f}")
+    return 0
+
+
+def cmd_teams(args) -> int:
+    """Canonical club keys (needed for promotions.local.json)."""
+    conn = db.connect(args.db, readonly=True)
+    for r in conn.execute("SELECT t.key, t.name, MIN(s.season), MAX(s.season) FROM teams t "
+                          "LEFT JOIN team_seasons s ON s.team = t.key GROUP BY t.key ORDER BY t.name"):
+        span = f"{r[2]}/{(r[2] + 1) % 100:02d} – {r[3]}/{(r[3] + 1) % 100:02d}" if r[2] is not None else "–"
+        print(f"{r[0]:<28} {r[1]:<28} {span}")
+    return 0
+
+
+def cmd_serve(args) -> int:
+    from .web.server import serve
+    serve(args.host, args.port, args.db)
+    return 0
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(prog="xgelo", description="xG-Elo Bundesliga")
+    p.add_argument("--db", default=str(config.DB_PATH), help="SQLite-Datei")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("init", help="Datenbank anlegen").set_defaults(fn=cmd_init)
+    u = sub.add_parser("update", help="xG von Understat holen und neu berechnen")
+    u.add_argument("--seasons", help="z. B. 2020-2026 oder 2023,2024 (Startjahre)")
+    u.add_argument("--all", action="store_true", help="alle Saisons ab XGELO_FIRST_SEASON neu holen")
+    u.set_defaults(fn=cmd_update)
+    c = sub.add_parser("import-csv", help="xG-Daten aus CSV importieren")
+    c.add_argument("file")
+    c.add_argument("--source", default="csv")
+    c.add_argument("--no-compute", action="store_true")
+    c.set_defaults(fn=cmd_import_csv)
+    sub.add_parser("compute", help="Ratings neu berechnen").set_defaults(fn=cmd_compute)
+    sub.add_parser("status", help="Kurzer Überblick").set_defaults(fn=cmd_status)
+    sub.add_parser("teams", help="Vereins-Schlüssel auflisten").set_defaults(fn=cmd_teams)
+    s = sub.add_parser("serve", help="Webseite starten")
+    s.add_argument("--host", default=config.HOST)
+    s.add_argument("--port", type=int, default=config.PORT)
+    s.set_defaults(fn=cmd_serve)
+    args = p.parse_args(argv)
+    try:
+        return args.fn(args)
+    except RuntimeError as exc:  # expected failures (no data, unreachable source): no traceback
+        print(f"Fehler: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

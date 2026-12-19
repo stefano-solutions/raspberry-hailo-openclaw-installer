@@ -1,0 +1,209 @@
+"""Runs the whole history in chronological order and stores every derived
+number (ratings, probabilities, history) in the database."""
+
+import json
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from itertools import groupby
+
+from . import config, db, model, promotions
+
+
+@dataclass
+class Game:
+    id: str
+    season: int
+    kickoff: str
+    home: str
+    away: str
+    is_result: bool
+    xg_home: float | None
+    xg_away: float | None
+
+    @property
+    def date(self) -> str:
+        return self.kickoff[:10]
+
+
+@dataclass
+class Simulation:
+    elo: dict = field(default_factory=dict)
+    tilt: dict = field(default_factory=dict)
+    hfa: float = config.HFA_START
+    calcs: list = field(default_factory=list)
+    history: list = field(default_factory=list)
+    samples: list = field(default_factory=list)
+    hfa_history: list = field(default_factory=list)
+    fixtures: list = field(default_factory=list)
+
+
+def load_games(conn) -> list[Game]:
+    rows = conn.execute(
+        "SELECT id, season, kickoff, home, away, is_result, xg_home, xg_away FROM matches "
+        "WHERE season >= ? ORDER BY kickoff, id", (config.FIRST_SEASON,)).fetchall()
+    return [Game(r["id"], r["season"], r["kickoff"], r["home"], r["away"], bool(r["is_result"]),
+                 r["xg_home"], r["xg_away"]) for r in rows]
+
+
+def simulate(games: list[Game], seasons: list[int], members: dict, transitions: dict,
+             hist: model.Histogram, predict: bool, names: dict | None = None) -> Simulation:
+    sim = Simulation()
+    names = names or {}
+    by_season = defaultdict(list)
+    for g in games:
+        by_season[g.season].append(g)
+
+    for idx, season in enumerate(seasons):
+        start = f"{season}-07-01"
+        if idx == 0:
+            for t in sorted(members[season]):
+                sim.elo[t], sim.tilt[t] = config.START_ELO, config.TILT_START
+                sim.history.append((t, start, sim.elo[t], sim.tilt[t], "start", None, "Startwert"))
+        else:
+            prev = seasons[idx - 1]
+            for t in sorted(members[prev] - members[season]):
+                sim.history.append((t, start, sim.elo[t], sim.tilt[t], "relegated", None,
+                                    f"Abstieg nach {prev}/{(prev + 1) % 100:02d}"))
+            trans = transitions.get(season, [])
+            fallback = [sim.elo[t] for t in members[prev] - members[season]] or [config.START_ELO]
+            for tr in trans:
+                inherited = sim.elo[tr.relegated] if tr.relegated else sum(fallback) / len(fallback)
+                tr.elo = inherited
+                sim.elo[tr.promoted], sim.tilt[tr.promoted] = inherited, config.TILT_START
+                source = (f"{names.get(tr.relegated, tr.relegated)} (Platz {tr.relegated_pos})" if tr.relegated
+                          else "Mittel der Absteiger")
+                sim.history.append((tr.promoted, start, inherited, config.TILT_START, "promoted", None,
+                                    f"Aufstieg: übernimmt Elo von {source}"))
+            for t in sorted(members[season]):
+                if t not in sim.elo:
+                    sim.elo[t], sim.tilt[t] = config.START_ELO, config.TILT_START
+                    sim.history.append((t, start, sim.elo[t], sim.tilt[t], "start", None,
+                                        "Startwert (ohne Auf-/Abstiegszuordnung)"))
+
+        for date, day in groupby(by_season[season], key=lambda g: g.date):
+            day_sum = 0.0
+            played = False
+            for g in day:
+                if not g.is_result:
+                    sim.fixtures.append(g)
+                    continue
+                played = True
+                eh, ea = sim.elo[g.home], sim.elo[g.away]
+                th, ta = sim.tilt[g.home], sim.tilt[g.away]
+                dr = eh - ea + sim.hfa
+                gh, ga = model.round_half_up(g.xg_home), model.round_half_up(g.xg_away)
+                d_1x2, norm, delta = model.rating_change(dr, gh, ga, hist)
+                base_total = hist.exp_total(dr)
+                calc = {
+                    "match_id": g.id, "elo_home": eh, "elo_away": ea, "hfa": sim.hfa, "dr": dr,
+                    "e_home": model.expected(dr), "tilt_home": th, "tilt_away": ta,
+                    "xr_home": gh, "xr_away": ga, "result": model.result_value(gh, ga),
+                    "d_1x2": d_1x2, "norm": norm, "delta": delta,
+                    "elo_home_post": eh + delta, "elo_away_post": ea - delta,
+                }
+                if predict:
+                    calc.update(model.predict(dr, th, ta, hist))
+                sim.calcs.append(calc)
+                sim.samples.append((dr, gh, ga))
+                sim.elo[g.home], sim.elo[g.away] = eh + delta, ea - delta
+                sim.tilt[g.home] = model.update_tilt(th, ta, gh + ga, base_total)
+                sim.tilt[g.away] = model.update_tilt(ta, th, gh + ga, base_total)
+                day_sum += delta
+                for t in (g.home, g.away):
+                    sim.history.append((t, date, sim.elo[t], sim.tilt[t], "match", g.id, None))
+            if played:
+                # ClubElo: HFA is adjusted daily, HFA += sum(dElo) * 0.075
+                sim.hfa += day_sum * config.HFA_UPDATE_RATE
+                sim.hfa_history.append((date, sim.hfa))
+
+    if predict:
+        # Upcoming games are predicted with today's ratings, like ClubElo's fixtures.
+        for g in sim.fixtures:
+            eh, ea = sim.elo[g.home], sim.elo[g.away]
+            th, ta = sim.tilt[g.home], sim.tilt[g.away]
+            dr = eh - ea + sim.hfa
+            calc = {"match_id": g.id, "elo_home": eh, "elo_away": ea, "hfa": sim.hfa, "dr": dr,
+                    "e_home": model.expected(dr), "tilt_home": th, "tilt_away": ta}
+            calc.update(model.predict(dr, th, ta, hist))
+            sim.calcs.append(calc)
+    return sim
+
+
+def compute(conn, log=print) -> dict:
+    games = load_games(conn)
+    if not games:
+        raise RuntimeError("Keine Spiele in der Datenbank - zuerst `xgelo update` ausführen.")
+    seasons = sorted({g.season for g in games})
+    members = {s: set() for s in seasons}
+    for g in games:
+        members[g.season].update((g.home, g.away))
+    warnings: list[str] = []
+
+    def warn(msg: str) -> None:
+        warnings.append(msg)
+        log("WARNUNG: " + msg)
+
+    for s in seasons:
+        if len(members[s]) != 18:
+            warn(f"Saison {s}/{(s + 1) % 100:02d}: {len(members[s])} Vereine statt 18")
+    transitions = promotions.resolve(conn, seasons, members, warn)
+    names = {r["key"]: r["name"] for r in conn.execute("SELECT key, name FROM teams")}
+
+    hist = model.Histogram.default()
+    previous = None
+    iterations = 0
+    for iterations in range(1, config.FIT_MAX_ITER + 1):
+        sim = simulate(games, seasons, members, transitions, hist, predict=False, names=names)
+        hist = model.Histogram.build(sim.samples)
+        if previous is not None:
+            change = max(abs(sim.elo[t] - previous.get(t, sim.elo[t])) for t in sim.elo)
+            log(f"Iteration {iterations}: max. Änderung {change:.3f} Elo")
+            if change < config.FIT_TOLERANCE:
+                break
+        previous = dict(sim.elo)
+
+    sim = simulate(games, seasons, members, transitions, hist, predict=True, names=names)
+    _store(conn, sim, seasons, members, transitions, hist, warnings, iterations)
+    played = sum(1 for c in sim.calcs if "xr_home" in c)
+    log(f"Berechnet: {played} Spiele, {len(sim.fixtures)} offene Partien, HFA {sim.hfa:.1f}")
+    return {"games": played, "fixtures": len(sim.fixtures), "hfa": sim.hfa,
+            "iterations": iterations, "warnings": warnings}
+
+
+def _store(conn, sim: Simulation, seasons, members, transitions, hist, warnings, iterations) -> None:
+    with db.transaction(conn):
+        for table in ("match_calc", "team_history", "team_seasons", "transitions", "hfa_history"):
+            conn.execute(f"DELETE FROM {table}")
+        for c in sim.calcs:
+            conn.execute(
+                "INSERT INTO match_calc(match_id, elo_home, elo_away, hfa, dr, e_home, tilt_home, "
+                "tilt_away, exp_total, p_home, p_draw, p_away, buckets, top_scores, xr_home, xr_away, "
+                "result, d_1x2, norm, delta, elo_home_post, elo_away_post) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (c["match_id"], c["elo_home"], c["elo_away"], c["hfa"], c["dr"], c["e_home"],
+                 c["tilt_home"], c["tilt_away"], c["exp_total"], c["p_home"], c["p_draw"],
+                 c["p_away"], json.dumps(c["buckets"]), json.dumps(c["top_scores"]),
+                 c.get("xr_home"), c.get("xr_away"), c.get("result"), c.get("d_1x2"),
+                 c.get("norm"), c.get("delta"), c.get("elo_home_post"), c.get("elo_away_post")))
+        conn.executemany(
+            "INSERT INTO team_history(team, date, seq, elo, tilt, kind, match_id, note) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            [(t, d, i, e, tl, k, m, n) for i, (t, d, e, tl, k, m, n) in enumerate(sim.history)])
+        conn.executemany("INSERT INTO team_seasons(season, team) VALUES(?, ?)",
+                         [(s, t) for s in seasons for t in sorted(members[s])])
+        for trs in transitions.values():
+            for tr in trs:
+                conn.execute(
+                    "INSERT INTO transitions(season, promoted, promoted_pos, relegated, relegated_pos, "
+                    "elo, source, note) VALUES(?,?,?,?,?,?,?,?)",
+                    (tr.season, tr.promoted, tr.promoted_pos, tr.relegated, tr.relegated_pos,
+                     tr.elo if tr.elo is not None else config.START_ELO, tr.source, tr.note))
+        conn.executemany("INSERT INTO hfa_history(date, hfa) VALUES(?, ?)", sim.hfa_history)
+        db.set_meta(conn, "hfa", sim.hfa)
+        db.set_meta(conn, "computed_at", datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"))
+        db.set_meta(conn, "warnings", warnings)
+        db.set_meta(conn, "iterations", iterations)
+        db.set_meta(conn, "histogram", {"games": hist.n_games, "source": hist.source,
+                                        "support": list(hist.support), "curve": hist.outcome_curve()})
+        db.set_meta(conn, "seasons", seasons)

@@ -1,0 +1,222 @@
+# xG-Elo Bundesliga
+
+Ein Elo-Ranking im Stil von [ClubElo](http://clubelo.com) – nur für die Bundesliga
+und mit einer Änderung: Jedes Spiel geht nicht mit seinem echten Ergebnis in die Wertung
+ein, sondern mit dem **xG-Ergebnis**. Die Expected Goals beider Teams am Spielende werden
+dafür jeweils auf die nächste ganze Zahl gerundet (ab ,5 aufwärts). Aus 2,37 : 0,81 wird
+also 2 : 1.
+
+Das Projekt läuft auf einem Raspberry Pi (Python 3.10+, nur Standardbibliothek, kein
+venv, keine Pakete). Es besteht aus einer SQLite-Datenbank, einem Update-Dienst und
+einer Webseite auf Port 8780.
+
+> Privates Projekt. Methodik nach der Systembeschreibung von clubelo.com/System,
+> **nicht** mit ClubElo verbunden.
+
+## Schnellstart auf dem Pi
+
+```bash
+git clone <dieses Repository> && cd <Repository>/xg-elo
+./deploy/install.sh            # fragt nach sudo, holt alle Daten, startet die Dienste
+```
+
+Danach ist die Seite unter `http://<pi-adresse>:8780/` erreichbar.
+
+`install.sh` richtet drei systemd-Units ein:
+
+| Unit | Aufgabe |
+|---|---|
+| `xgelo.service` | Webseite (`python3 -m xgelo serve`) |
+| `xgelo-update.service` | xG von Understat holen und alles neu berechnen |
+| `xgelo-update.timer` | startet das Update täglich um 07:20 und 23:40 |
+
+Weitere Optionen: `--no-import` (ohne ersten Import), `--check` (vorher Tests laufen
+lassen), `--print` (Units nur anzeigen) und `--uninstall` (Daten bleiben erhalten).
+Die Datenbank liegt in `~/.local/share/xgelo/xgelo.sqlite`.
+
+Ohne systemd geht es auch direkt:
+
+```bash
+python3 -m xgelo update        # erster Lauf: alle Saisons ab 2014/15 (einige Minuten)
+python3 -m xgelo serve         # http://0.0.0.0:8780/
+```
+
+## Seiten
+
+| Pfad | Inhalt |
+|---|---|
+| `/` | Rangliste mit Elo, letzter Änderung, Tilt und Verlauf. Mit `?datum=JJJJ-MM-TT` an jedem Tag seit 2014. Rechts die nächsten Spiele. |
+| `/spiele` | Alle Spiele einer Saison nach Spieltagen. Je Spiel: xG, xG-Ergebnis, Elo vorher, 1-X-2 und das **4×4-Raster der xG-Ergebnisse** (0, 1, 2, X für beide Teams, X = 3+). Filter nach Saison und Verein. |
+| `/spiel/<id>` | Einzelnes Spiel: großes Wahrscheinlichkeitsraster, die komplette Rechnung (E, ΔElo, Normierung, HFA, Tilt) und der Elo-Verlauf beider Teams in dieser Saison. |
+| `/verein/<verein>` | Elo-Graph des Vereins mit Auf- und Abstiegen, Saisonbilanz und Spielliste. |
+| `/vorschau` | Offene Partien mit 1-X-2 und allen 16 xG-Ergebnis-Wahrscheinlichkeiten. |
+| `/tabelle` | Die Tabelle, wenn jedes Spiel mit seinem gerundeten xG-Ergebnis geendet hätte. |
+| `/aufstieg` | Welcher Aufsteiger welche Elo übernommen hat. |
+| `/system` | Methodik, aktuelle Parameter, Ergebnis-Histogramm und HFA-Verlauf. |
+| `/api` | CSV-Schnittstellen im Stil der ClubElo-API (siehe unten). |
+
+Understat liefert keine Spieltagsnummern. Die Spieltage werden deshalb aus der Reihenfolge der Spiele abgeleitet, und Nachholspiele erscheinen beim Spieltag ihres Termins.
+
+Die Diagramme werden auf dem Server als SVG erzeugt. Ein kleines Skript zeigt beim
+Überfahren (oder mit Tab und Pfeiltasten) die Werte aller Linien an diesem Tag.
+
+### API
+
+| Pfad | Inhalt |
+|---|---|
+| `/api/rangliste.csv?datum=…`, `/api/2024-05-01` | `Rank,Club,Country,Level,Elo,From,To` |
+| `/api/verein/fc-koeln.csv`, `/api/Koeln` | Elo-Historie als Intervalle `From`–`To` |
+| `/api/spiele.csv?saison=2024` | Spiele mit xG, xG-Ergebnis, Elo, HFA, 1X2, `R:0-0` … `R:X-X`, ΔElo |
+| `/api/vorschau.csv`, `/api/Fixtures` | Offene Partien mit 1X2 und `R:0-0` … `R:X-X` |
+| `/api/status.json` | Zeitpunkt der Berechnung, HFA, Hinweise |
+
+## Methodik
+
+### Übernommen von ClubElo
+
+* Erwartung `E = 1 / (10^(−dr/400) + 1)` mit `dr = Elo Heim − Elo Gast + HFA`.
+  Ein Remis zählt als halber Sieg.
+* `ΔElo_1X2 = (R − E) · k`, `k = 20`.
+* Tordifferenz: `ΔElo = ΔElo_1X2 / Σ_m(√m · p_m / p_1X2) · √Tordifferenz`. Damit wird im
+  Mittel genau `ΔElo_1X2` getauscht. `p_m` kommt aus dem Ergebnis-Histogramm.
+* Heimvorteil: wird zu `dr` addiert und **einmal pro Tag** angepasst:
+  `HFA += Σ ΔElo_Heimteams · 0,075`.
+* Tilt (Offensivität, Start 1):
+  `Tilt_neu = 0,98 · Tilt_alt + 0,02 · Torsumme / Tilt_Gegner / erwartete_Torsumme`.
+* Ergebniswahrscheinlichkeiten aus einem **Ergebnis-Histogramm über die Elo-Differenz**.
+  Die erwartete Torsumme ist der langjährige Schnitt bei gleicher Elo-Differenz.
+* Vorschau-Spiele werden mit den aktuellen Ratings berechnet.
+
+### Eigene Entscheidungen
+
+Hier macht ClubElo keine Angaben, oder der xG-Ansatz verlangt etwas anderes:
+
+* **Ergebnis = gerundetes xG** (`floor(x + 0,5)`). Echte Tore werden nur gespeichert, um
+  die reale Abschlusstabelle zu kennen. Die braucht man für die Reihenfolge beim Abstieg.
+* **Geschlossene Liga, Einschwingphase.** Understat hat Bundesliga-xG ab 2014/15. Alle
+  Teams starten dort mit 1700 Elo, HFA startet bei 50. Die Saisons 2014/15 bis 2018/19
+  dienen nur dazu, dass die Werte ab 2019/20 eingeschwungen sind. Angezeigt wird
+  standardmäßig ab 2019/20, damit das ganze Kalenderjahr 2020 enthalten ist. Die
+  Einschwingphase ist einblendbar.
+* **Histogramm-Glättung.** Ein Jahrhundert an Spielen wie bei ClubElo gibt es hier nicht,
+  nur ein paar tausend. Jede Wahrscheinlichkeit wird deshalb mit einer lokal-linearen
+  Kernregression über dr geschätzt. Der Gauß-Kern hat 50 Elo Breite und wächst, bis
+  ≥ 300 Spiele Gewicht haben. Jedes Spiel zählt zusätzlich gespiegelt, und gezählt wird
+  bis 6 Tore je Team. Jenseits des Datenbereichs, also wo weniger als 50 Spiele im
+  Fenster liegen, gilt die Verteilung am Rand. Ratings und Histogramm hängen
+  voneinander ab: Die Berechnung wird wiederholt, bis sich keine Elo um mehr als
+  0,25 Punkte ändert.
+* **Tilt ohne Einfluss auf die Stärke.** Tilt verschiebt nur die erwartete Torsumme. Das
+  geschieht durch Umgewichten innerhalb jeder Tordifferenz, deshalb bleiben Sieg, Remis
+  und Niederlage unverändert.
+* **Anzeige im 4×4-Raster** 0, 1, 2, X für beide Teams (X = 3 oder mehr). Prozent und
+  Elo werden ganzzahlig angezeigt, gerechnet wird ungerundet.
+* **Auf- und Abstieg.** Ein Aufsteiger hat keine eigenen xG-Daten. Er übernimmt deshalb
+  die Elo eines Absteigers, und zwar nach Platz: Der Erste der 2. Liga bekommt die Elo
+  des bestplatzierten Absteigers, der Zweite die des nächsten usw. (Relegationssieger
+  inklusive). Sein Tilt startet bei 1. Mit
+  `XGELO_INHERIT_ORDER=best_to_worst` bekommt stattdessen der Zweitliga-Meister die
+  Elo des Letzten.
+* **Saisonwechsel** am 1. Juli.
+
+### Auf- und Abstieg pflegen
+
+Bis 2024/25 → 2025/26 sind die Plätze in `data/promotions.json` hinterlegt.
+Relegationen sind dort berücksichtigt. Für spätere Saisonwechsel arbeitet das System
+automatisch: Die Absteiger werden nach der echten Abschlusstabelle sortiert (aus den
+Understat-Toren), die Aufsteiger nach der 2.-Liga-Tabelle von OpenLigaDB. Ist OpenLigaDB
+nicht erreichbar, wird der Wechsel als „unbestätigt“ markiert. Er lässt sich dann von
+Hand festlegen in `~/.local/share/xgelo/promotions.local.json`:
+
+```json
+{
+  "2026": {
+    "relegated": [["vfl-wolfsburg", 17], ["st-pauli", 18]],
+    "promoted":  [["sc-paderborn", 1], ["hertha-bsc", 2]],
+    "note": "Beispiel – echte Vereine und Plätze eintragen"
+  }
+}
+```
+
+Der Schlüssel ist die Saison, in die aufgestiegen wird. Die Vereinsschlüssel zeigt
+`python3 -m xgelo teams`. Danach `python3 -m xgelo compute` ausführen.
+
+## Daten
+
+* **Understat** (understat.com) ist die Hauptquelle: xG am Spielende für alle
+  Bundesliga-Spiele ab 2014/15, offene Partien inklusive. Abruf über
+  `getLeagueData/Bundesliga/<Saison>`. Das ältere Seitenformat (`datesData`) wird als
+  Rückfallebene ebenfalls gelesen. Pro Lauf werden die aktuelle Saison und im
+  Juli/August zusätzlich die vorige geholt.
+* **OpenLigaDB** (api.openligadb.de) liefert nur die 2.-Liga-Abschlusstabelle für
+  Saisonwechsel, die nicht kuratiert sind.
+* **CSV-Import** ist für jede andere xG-Quelle gedacht:
+  `python3 -m xgelo import-csv datei.csv`. Spalten: `date` (oder `kickoff`), `home`,
+  `away`, `xg_home`, `xg_away`, optional `season`, `goals_home`, `goals_away`, `id`.
+  Trenner `,` oder `;`, Dezimalkomma ist erlaubt.
+
+Vereinsnamen aller Quellen werden auf einheitliche deutsche Namen abgebildet
+(`xgelo/teams.py`). Unbekannte Namen erscheinen 1:1 und werden beim Import gemeldet.
+
+## Befehle
+
+```text
+python3 -m xgelo [--db DATEI] init          Datenbank anlegen
+python3 -m xgelo update [--seasons 2020-2025 | --all]
+                                             Understat holen, 2.-Liga-Tabellen ergänzen, neu rechnen
+python3 -m xgelo import-csv DATEI [--source NAME] [--no-compute]
+python3 -m xgelo compute                     nur neu rechnen
+python3 -m xgelo status                      Überblick und Top 10
+python3 -m xgelo teams                       Vereinsschlüssel
+python3 -m xgelo serve [--host H] [--port P]
+```
+
+`update` gibt 0 zurück, wenn alles geklappt hat. Bei 1 fehlten einzelne Saisons, bei 2
+kam gar nichts an, und die Datenbank bleibt dann unverändert.
+
+## Einstellungen
+
+Umgebungsvariablen. Für die Dienste trägt man sie in `~/.local/share/xgelo/xgelo.env` ein
+(Vorlage: `deploy/xgelo.env.example`):
+
+| Variable | Standard | Bedeutung |
+|---|---|---|
+| `XGELO_DATA_DIR` | `~/.local/share/xgelo` | Datenverzeichnis |
+| `XGELO_DB` | `$XGELO_DATA_DIR/xgelo.sqlite` | Datenbank |
+| `XGELO_HOST` / `XGELO_PORT` | `0.0.0.0` / `8780` | Webserver |
+| `XGELO_FIRST_SEASON` | `2014` | erste geladene Saison (Startjahr) |
+| `XGELO_DISPLAY_FROM` | `2019` | ab hier standardmäßig angezeigt |
+| `XGELO_START_ELO` / `XGELO_HFA_START` | `1700` / `50` | Startwerte |
+| `XGELO_INHERIT_ORDER` | `best_to_best` | oder `best_to_worst` |
+
+## Entwicklung
+
+```bash
+python3 -m unittest discover -s tests -t .     # ca. 50 Tests, wenige Sekunden
+```
+
+Die Tests nutzen **synthetische** Saisons (`tests/synthetic.py`). Die Vereine je Saison
+sind echt, die xG-Werte zufällig. Damit sind geprüft:
+
+* Rundung, Elo-Formeln und die Normierung der Tordifferenz (erwarteter Austausch bleibt
+  erhalten).
+* Symmetrie und Monotonie des Histogramms, Tilt und das 4×4-Raster.
+* Nullsumme je Spiel, HFA-Tagesupdate und Elo-Übernahme bei Auf- und Abstieg (kuratiert,
+  OpenLigaDB-Reihenfolge, unbestätigt).
+* Alle Seiten und CSV-Schnittstellen, gzip und eine leere Datenbank.
+
+Aufbau:
+
+```text
+xgelo/
+  config.py       Konstanten (ClubElo) und Projektentscheidungen
+  model.py        Elo-Mathematik, Histogramm, Tilt, Wahrscheinlichkeiten
+  engine.py       Durchrechnung der Historie, Auf-/Abstieg, Speicherung
+  promotions.py   Zuordnung Aufsteiger ↔ Absteiger
+  teams.py        einheitliche Vereinsnamen
+  db.py           SQLite-Schema
+  sources/        Understat, OpenLigaDB, CSV, HTTP-Client
+  web/            Server, Seiten, SVG-Diagramme, CSS/JS
+data/promotions.json   kuratierte Auf-/Absteiger 2015–2025
+deploy/                systemd-Units und install.sh
+```

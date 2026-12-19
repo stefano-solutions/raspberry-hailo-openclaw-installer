@@ -1,0 +1,64 @@
+{
+  "_info": [
+    "Kuratierte Auf- und Abstiege der Bundesliga.",
+    "Schlüssel = Saison, in der die Aufsteiger erstmals in der Bundesliga spielen (Startjahr, 2020 = 2020/21).",
+    "relegated: [Verein, Abschlussplatz in der Bundesliga], promoted: [Verein, Abschlussplatz in der 2. Bundesliga].",
+    "Saisons ohne Eintrag werden automatisch bestimmt: Absteiger aus der realen Tabelle, Reihenfolge der Aufsteiger aus der 2.-Liga-Tabelle von OpenLigaDB.",
+    "Eigene Korrekturen gehören in promotions.local.json im Datenverzeichnis (gleiches Format, überschreibt diese Datei)."
+  ],
+  "2015": {
+    "relegated": [["sc-freiburg", 17], ["sc-paderborn", 18]],
+    "promoted": [["fc-ingolstadt", 1], ["darmstadt-98", 2]],
+    "note": "Hamburger SV (16.) blieb nach der Relegation gegen den Karlsruher SC in der Liga."
+  },
+  "2016": {
+    "relegated": [["vfb-stuttgart", 17], ["hannover-96", 18]],
+    "promoted": [["sc-freiburg", 1], ["rb-leipzig", 2]],
+    "note": "Eintracht Frankfurt (16.) blieb nach der Relegation gegen den 1. FC Nürnberg in der Liga."
+  },
+  "2017": {
+    "relegated": [["fc-ingolstadt", 17], ["darmstadt-98", 18]],
+    "promoted": [["vfb-stuttgart", 1], ["hannover-96", 2]],
+    "note": "VfL Wolfsburg (16.) blieb nach der Relegation gegen Eintracht Braunschweig in der Liga."
+  },
+  "2018": {
+    "relegated": [["hamburger-sv", 17], ["fc-koeln", 18]],
+    "promoted": [["fortuna-duesseldorf", 1], ["fc-nuernberg", 2]],
+    "note": "VfL Wolfsburg (16.) blieb nach der Relegation gegen Holstein Kiel in der Liga."
+  },
+  "2019": {
+    "relegated": [["vfb-stuttgart", 16], ["hannover-96", 17], ["fc-nuernberg", 18]],
+    "promoted": [["fc-koeln", 1], ["sc-paderborn", 2], ["union-berlin", 3]],
+    "note": "1. FC Union Berlin (3. der 2. Liga) gewann die Relegation gegen den VfB Stuttgart (16.)."
+  },
+  "2020": {
+    "relegated": [["fortuna-duesseldorf", 17], ["sc-paderborn", 18]],
+    "promoted": [["arminia-bielefeld", 1], ["vfb-stuttgart", 2]],
+    "note": "SV Werder Bremen (16.) blieb nach der Relegation gegen den 1. FC Heidenheim in der Liga."
+  },
+  "2021": {
+    "relegated": [["werder-bremen", 17], ["schalke-04", 18]],
+    "promoted": [["vfl-bochum", 1], ["greuther-fuerth", 2]],
+    "note": "1. FC Köln (16.) blieb nach der Relegation gegen Holstein Kiel in der Liga."
+  },
+  "2022": {
+    "relegated": [["arminia-bielefeld", 17], ["greuther-fuerth", 18]],
+    "promoted": [["schalke-04", 1], ["werder-bremen", 2]],
+    "note": "Hertha BSC (16.) blieb nach der Relegation gegen den Hamburger SV in der Liga."
+  },
+  "2023": {
+    "relegated": [["schalke-04", 17], ["hertha-bsc", 18]],
+    "promoted": [["fc-heidenheim", 1], ["darmstadt-98", 2]],
+    "note": "VfB Stuttgart (16.) blieb nach der Relegation gegen den Hamburger SV in der Liga."
+  },
+  "2024": {
+    "relegated": [["fc-koeln", 17], ["darmstadt-98", 18]],
+    "promoted": [["st-pauli", 1], ["holstein-kiel", 2]],
+    "note": "VfL Bochum (16.) blieb nach der Relegation gegen Fortuna Düsseldorf in der Liga."
+  },
+  "2025": {
+    "relegated": [["holstein-kiel", 17], ["vfl-bochum", 18]],
+    "promoted": [["fc-koeln", 1], ["hamburger-sv", 2]],
+    "note": "1. FC Heidenheim (16.) blieb nach der Relegation gegen die SV Elversberg in der Liga."
+  }
+}

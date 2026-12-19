@@ -18,6 +18,7 @@ Automated installer for local AI assistants on Raspberry Pi 5 + Hailo-10H (AI HA
 - [Qwen3.5 script quick guide](#qwen35-script-quick-guide)
 - [Troubleshooting](#troubleshooting)
 - [Project layout](#project-layout)
+- [Side project: xG-Elo Bundesliga](#side-project-xg-elo-bundesliga)
 - [License](#license)
 
 ## What this repo does
@@ -496,8 +497,25 @@ openclaw-raspberry-installer/
 │   └── (generated) unified-chat-runtime.json
 ├── molt_tools/
 ├── rag/
+├── xg-elo/                      # independent side project, see below
 └── .env.example
 ```
+
+## Side project: xG-Elo Bundesliga
+
+`xg-elo/` is a self-contained web service that runs next to the assistant on the same Pi
+(port 8780, Python standard library only, no venv). It applies the ClubElo rating method
+to the Bundesliga, with one change: every match counts with its end-of-match xG rounded
+to whole goals, never with the real score. It shows a ranking, every match since 2019/20
+with the probabilities of the xG results 0/1/2/X × 0/1/2/X, a history chart per club, and
+a CSV API. It shares no code or configuration with the installer.
+
+```bash
+cd xg-elo && ./deploy/install.sh     # systemd service + daily update timer
+```
+
+The documentation is in German: [xg-elo/README.md](xg-elo/README.md). The folder can be
+moved to its own repository with `git subtree split -P xg-elo`.
 
 ## License
 

@@ -1,0 +1,11 @@
+[Unit]
+Description=xG-Elo Bundesliga – Aktualisierung morgens und nach den Abendspielen
+
+[Timer]
+OnCalendar=*-*-* 07:20:00
+OnCalendar=*-*-* 23:40:00
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

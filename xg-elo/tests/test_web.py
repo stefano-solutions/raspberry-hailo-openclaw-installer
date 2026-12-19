@@ -1,0 +1,150 @@
+import csv
+import gzip
+import io
+import json
+import os
+import re
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+
+from xgelo.web import server
+from tests import synthetic
+
+
+def setUpModule():
+    global TMP, BASE, SRV, MATCH_ID, FIXTURE_ID
+    TMP = tempfile.TemporaryDirectory()
+    path = os.path.join(TMP.name, "web.sqlite")
+    conn = synthetic.build_db(path, last_season=2016, unplayed_last=30)
+    MATCH_ID = conn.execute("SELECT id FROM matches WHERE is_result = 1 AND season = 2016 LIMIT 1").fetchone()[0]
+    FIXTURE_ID = conn.execute("SELECT id FROM matches WHERE is_result = 0 LIMIT 1").fetchone()[0]
+    conn.close()
+    SRV = server.make_server("127.0.0.1", 0, path, quiet=True)
+    threading.Thread(target=SRV.serve_forever, daemon=True).start()
+    BASE = f"http://127.0.0.1:{SRV.server_address[1]}"
+
+
+def tearDownModule():
+    SRV.shutdown()
+    SRV.server_close()
+    TMP.cleanup()
+
+
+def get(path, headers=None):
+    req = urllib.request.Request(BASE + path, headers=headers or {})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return r.status, r.headers, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers, e.read()
+
+
+class PagesTest(unittest.TestCase):
+    def test_pages_render(self):
+        paths = ["/", "/?datum=2015-03-01", "/spiele", "/spiele?saison=2014", "/spiele?saison=alle&verein=fc-koeln",
+                 "/spiele?saison=kaputt", f"/spiel/{MATCH_ID}", f"/spiel/{FIXTURE_ID}", "/verein/bayern-muenchen",
+                 "/verein/fc-koeln?ab=alle", "/vorschau", "/tabelle", "/tabelle?saison=2015", "/aufstieg",
+                 "/system", "/api"]
+        for p in paths:
+            status, headers, body = get(p)
+            self.assertEqual(status, 200, p)
+            self.assertIn("text/html", headers["Content-Type"], p)
+            text = body.decode("utf-8")
+            self.assertIn("</html>", text, p)
+            self.assertNotIn("Traceback", text, p)
+
+    def test_match_page_shows_grid_and_history(self):
+        text = get(f"/spiel/{MATCH_ID}")[2].decode()
+        self.assertIn('class="pg big"', text)
+        self.assertEqual(len(re.findall(r'<td class="c( hit)?"', text)), 16)
+        self.assertIn('class="c hit"', text)
+        self.assertIn('id="match-chart"', text)
+
+    def test_team_page_has_chart_data(self):
+        text = get("/verein/bayern-muenchen?ab=alle")[2].decode()
+        start = text.index('class="chart-data"')
+        payload = text[text.index(">", start) + 1:text.index("</script>", start)]
+        series = json.loads(payload)
+        self.assertEqual(series[0]["name"], "FC Bayern München")
+        self.assertGreater(len(series[0]["pts"]), 90)
+
+    def test_not_found(self):
+        for p in ("/nix", "/verein/gibt-es-nicht", "/spiel/us:0", "/static/../server.py", "/static/%2e%2e/server.py"):
+            self.assertEqual(get(p)[0], 404, p)
+
+    def test_html_escaping_of_query(self):
+        text = get('/?datum=2015-03-01"><script>alert(1)</script>')[2].decode()
+        self.assertNotIn("<script>alert(1)</script>", text)
+
+    def test_gzip(self):
+        status, headers, body = get("/spiele", {"Accept-Encoding": "gzip"})
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Content-Encoding"], "gzip")
+        self.assertIn(b"</html>", gzip.decompress(body))
+
+    def test_static_and_health(self):
+        self.assertEqual(get("/static/style.css")[0], 200)
+        self.assertEqual(get("/static/app.js")[0], 200)
+        self.assertEqual(get("/healthz")[2], b"ok\n")
+
+
+class ApiTest(unittest.TestCase):
+    def rows(self, path):
+        status, headers, body = get(path)
+        self.assertEqual(status, 200, path)
+        self.assertIn("text/csv", headers["Content-Type"])
+        return list(csv.reader(io.StringIO(body.decode("utf-8"))))
+
+    def test_ranking(self):
+        rows = self.rows("/api/2016-12-01")
+        self.assertEqual(rows[0], ["Rank", "Club", "Country", "Level", "Elo", "From", "To"])
+        self.assertEqual(len(rows), 19)
+        self.assertEqual([r[0] for r in rows[1:]], [str(i) for i in range(1, 19)])
+        elos = [float(r[4]) for r in rows[1:]]
+        self.assertEqual(elos, sorted(elos, reverse=True))
+        for r in rows[1:]:
+            self.assertLessEqual(r[5], "2016-12-01")
+            self.assertGreaterEqual(r[6], "2016-12-01")
+
+    def test_club_history(self):
+        a = self.rows("/api/verein/fc-koeln.csv")
+        b = self.rows("/api/Koeln")
+        self.assertEqual(a, b)
+        for prev, cur in zip(a[1:], a[2:]):
+            self.assertLess(prev[6], cur[5])
+
+    def test_matches_and_fixtures(self):
+        rows = self.rows("/api/spiele.csv?saison=2016")
+        self.assertEqual(len(rows), 1 + 306)
+        self.assertIn("R:X-X", rows[0])
+        fx = self.rows("/api/Fixtures")
+        self.assertEqual(len(fx), 1 + 36)
+        for r in fx[1:]:
+            self.assertAlmostEqual(sum(float(x) for x in r[7:]), 1.0, places=2)
+
+    def test_status(self):
+        data = json.loads(get("/api/status.json")[2])
+        self.assertEqual(data["seasons"], [2014, 2015, 2016])
+        self.assertIsNotNone(data["computed_at"])
+
+
+class EmptyDatabaseTest(unittest.TestCase):
+    def test_missing_database_shows_hint(self):
+        tmp = tempfile.TemporaryDirectory()
+        srv = server.make_server("127.0.0.1", 0, os.path.join(tmp.name, "none", "x.sqlite"), quiet=True)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            url = f"http://127.0.0.1:{srv.server_address[1]}/"
+            with urllib.request.urlopen(url, timeout=10) as r:
+                self.assertIn("python3 -m xgelo update", r.read().decode())
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            tmp.cleanup()
+
+
+if __name__ == "__main__":
+    unittest.main()
