@@ -58,6 +58,14 @@ def second_division_order(conn, season: int) -> list[str]:
     return [teams.resolve(r["team"])[0] for r in rows]
 
 
+def _change(season: int) -> str:
+    return f"Wechsel in die Saison {season}/{(season + 1) % 100:02d}"
+
+
+def _names(keys) -> str:
+    return ", ".join(sorted(teams.resolve(k)[1] for k in keys)) or "keine"
+
+
 def resolve(conn, seasons: list[int], members: dict[int, set], warn=print) -> dict[int, list[Transition]]:
     curated = load_curated()
     result: dict[int, list[Transition]] = {}
@@ -74,8 +82,9 @@ def resolve(conn, seasons: list[int], members: dict[int, set], warn=print) -> di
             source, note = "curated", cur.get("note", "")
         else:
             if cur:
-                warn(f"Saison {season}: kuratierte Auf-/Absteiger passen nicht zu den Daten "
-                     f"(Daten: auf {sorted(promoted)}, ab {sorted(relegated)}) - automatische Bestimmung")
+                warn(f"{_change(season)}: Die hinterlegten Auf- und Absteiger passen nicht zu den Spielen "
+                     f"(dort aufgestiegen: {_names(promoted)}; abgestiegen: {_names(relegated)}). "
+                     f"Die Zuordnung wird automatisch bestimmt.")
             table = real_table(conn, prev)
             pos_of = {t: i + 1 for i, t in enumerate(table)}
             rel = sorted(((t, pos_of.get(t)) for t in relegated), key=lambda x: (x[1] or 99, x[0]))
@@ -86,9 +95,9 @@ def resolve(conn, seasons: list[int], members: dict[int, set], warn=print) -> di
             else:
                 prom = [(t, None) for t in sorted(promoted)]
                 source = "unverified"
-                warn(f"Saison {season}: Platzierung der Aufsteiger {sorted(promoted)} in der 2. Liga "
-                     f"unbekannt - Reihenfolge unbestätigt (xgelo update holt sie von OpenLigaDB, "
-                     f"oder Eintrag in promotions.local.json)")
+                warn(f"{_change(season)}: Platzierung von {_names(promoted)} in der 2. Liga unbekannt, "
+                     f"Reihenfolge unbestätigt. Das Update holt sie von OpenLigaDB, sonst von Hand "
+                     f"in promotions.local.json eintragen.")
         if config.INHERIT_ORDER == "best_to_worst":
             # alternative reading: the 2. BL champion takes the rating of the last-placed club
             rel = list(reversed(rel))
@@ -99,6 +108,6 @@ def resolve(conn, seasons: list[int], members: dict[int, set], warn=print) -> di
             rteam, rpos = rel[i] if i < len(rel) else (None, None)
             pairs.append(Transition(season, team, ppos, rteam, rpos, source, note))
         if len(rel) > len(prom):
-            warn(f"Saison {season}: mehr Absteiger als Aufsteiger in den Daten - Datenlücke?")
+            warn(f"{_change(season)}: mehr Absteiger als Aufsteiger in den Daten – Datenlücke?")
         result[season] = pairs
     return result

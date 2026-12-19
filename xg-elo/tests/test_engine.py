@@ -188,7 +188,11 @@ class AutomaticPromotionTest(unittest.TestCase):
         conn = self.build()
         rows = conn.execute("SELECT * FROM transitions").fetchall()
         self.assertEqual({r["source"] for r in rows}, {"unverified"})
-        self.assertTrue(any("unbestätigt" in w for w in db.get_meta(conn, "warnings")))
+        warnings = db.get_meta(conn, "warnings")
+        self.assertTrue(any("unbestätigt" in w for w in warnings))
+        # readable: season label and club names, no Python lists of internal keys
+        self.assertTrue(any(w.startswith("Wechsel in die Saison 2015/16:") for w in warnings), warnings)
+        self.assertFalse(any("['" in w for w in warnings), warnings)
         real = promotions.real_table(conn, 2014)
         relegated = sorted((r["relegated"] for r in rows), key=real.index)
         self.assertEqual([r["relegated"] for r in sorted(rows, key=lambda r: r["relegated_pos"])], relegated)
