@@ -146,8 +146,9 @@ def page(title: str, body: str, active: str, meta: dict) -> str:
         n = fresh["overdue"]
         warn += (f'<div class="warn"><b>Daten nicht aktuell:</b> {n} {"Spiel" if n == 1 else "Spiele"} seit '
                  f'{date_de(fresh["overdue_since"][:10], False)} noch ohne xG-Werte, letzter erfolgreicher Abruf '
-                 f'{date_de(last[:10], False) if last else "nie"}. Auf dem Pi prüfen: '
-                 '<code>journalctl -u xgelo-update -n 30</code></div>')
+                 f'{date_de(last[:10], False) if last else "nie"}. Die Ursache steht im Protokoll: '
+                 '<code>journalctl -u xgelo-update -n 30</code> oder in der Ausgabe von '
+                 '<code>xgelo run</code>.</div>')
     if fresh.get("missing"):
         one = len(fresh["missing"]) == 1
         warn += (f'<div class="warn"><b>Daten unvollständig:</b> {"Die Saison" if one else "Die Saisons"} '
@@ -174,7 +175,8 @@ def page(title: str, body: str, active: str, meta: dict) -> str:
 
 def empty_page(meta: dict) -> str:
     body = """<h1>Noch keine Daten</h1>
-<p>Die Datenbank ist leer. Auf dem Raspberry Pi einmal ausführen:</p>
+<p>Die Datenbank ist leer. Der Update-Dienst oder <code>python3 -m xgelo run</code> holt die
+Daten von selbst, sobald understat.com erreichbar ist. Von Hand geht es so:</p>
 <pre>python3 -m xgelo update</pre>
 <p>Das holt alle Bundesliga-Spiele mit xG von Understat und berechnet die Ratings.</p>"""
     return page("Keine Daten", body, "/", meta)

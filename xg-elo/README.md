@@ -6,14 +6,14 @@ ein, sondern mit dem **xG-Ergebnis**. Die Expected Goals beider Teams am Spielen
 dafür jeweils auf die nächste ganze Zahl gerundet (ab ,5 aufwärts). Aus 2,37 : 0,81 wird
 also 2 : 1.
 
-Das Projekt läuft auf einem Raspberry Pi (Python 3.10+, nur Standardbibliothek, kein
-venv, keine Pakete). Es besteht aus einer SQLite-Datenbank, einem Update-Dienst und
-einer Webseite auf Port 8780.
+Das Projekt läuft auf einem Raspberry Pi oder jedem anderen Linux, etwa Ubuntu
+(Python 3.10+, nur Standardbibliothek, kein venv, keine Pakete). Es besteht aus einer
+SQLite-Datenbank, einem Update-Dienst und einer Webseite auf Port 8780.
 
 > Privates Projekt. Methodik nach der Systembeschreibung von clubelo.com/System,
 > **nicht** mit ClubElo verbunden.
 
-## Schnellstart auf dem Pi
+## Schnellstart auf dem Pi (oder unter Debian/Ubuntu)
 
 ```bash
 git clone <dieses Repository> && cd <Repository>/xg-elo
@@ -46,7 +46,19 @@ ohne xG-Werte sind und der letzte erfolgreiche Abruf älter als 36 Stunden ist. 
 Spiele allein lösen ihn nicht aus. Die Ursache steht im Journal:
 `journalctl -u xgelo-update -n 30`.
 
-Ohne systemd geht es auch direkt:
+Ohne systemd (etwa in einem Container oder unter WSL) bricht `install.sh` mit einem
+Hinweis ab. Dann startet ein einziger Befehl Webseite und Aktualisierung zusammen:
+
+```bash
+python3 -m xgelo run           # Webseite auf :8780, Aktualisierung um 07:20 und 23:40
+```
+
+`run` holt die Daten sofort, solange die Datenbank leer ist oder Saisons fehlen, und
+versucht es dann stündlich wieder, bis alles da ist. Vor jeder Aktualisierung legt es
+wie der Dienst eine Sicherung an. Es läuft im Vordergrund; für den Hintergrund z. B.
+`nohup python3 -m xgelo run > ~/xgelo.log 2>&1 &`.
+
+Einzeln geht es auch:
 
 ```bash
 python3 -m xgelo update        # erster Lauf: alle Saisons ab 2014/15 (einige Minuten)
@@ -195,6 +207,7 @@ python3 -m xgelo probe [--season 2025]       Understat testen, ohne zu speichern
 python3 -m xgelo status                      Überblick, Aktualität, Prognosegüte und Top 10
 python3 -m xgelo teams                       Vereinsschlüssel
 python3 -m xgelo serve [--host H] [--port P]
+python3 -m xgelo run [--host H] [--port P]   Webseite und Aktualisierung in einem Prozess (ohne systemd)
 python3 -m xgelo backup [--dir D] [--keep 14] Sicherung der Datenbank (eine pro Tag)
 python3 -m xgelo restore DATEI               Datenbank aus einer Sicherung wiederherstellen
 python3 -m xgelo export [DATEI]              alle Spiele als CSV im Format von import-csv
@@ -251,7 +264,7 @@ Umgebungsvariablen. Für die Dienste trägt man sie in `~/.local/share/xgelo/xge
 ## Entwicklung
 
 ```bash
-python3 -m unittest discover -s tests -t .     # 110 Tests, wenige Sekunden
+python3 -m unittest discover -s tests -t .     # 116 Tests, wenige Sekunden
 ```
 
 Die Tests nutzen **synthetische** Saisons (`tests/synthetic.py`). Die Vereine je Saison
@@ -281,6 +294,7 @@ xgelo/
   config.py       Konstanten (ClubElo) und Projektentscheidungen
   model.py        Elo-Mathematik, Histogramm, Tilt, Wahrscheinlichkeiten
   engine.py       Durchrechnung der Historie, Auf-/Abstieg, Speicherung
+  scheduler.py    `run`: Aktualisierung nach Zeitplan ohne systemd
   promotions.py   Zuordnung Aufsteiger ↔ Absteiger
   teams.py        einheitliche Vereinsnamen
   db.py           SQLite-Schema

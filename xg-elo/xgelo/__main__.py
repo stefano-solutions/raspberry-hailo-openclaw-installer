@@ -234,6 +234,15 @@ def cmd_serve(args) -> int:
     return 0
 
 
+def cmd_run(args) -> int:
+    """Web page plus the regular updates in one process: for machines without systemd."""
+    from . import scheduler
+    from .web.server import serve
+    scheduler.Updater(args.db).start()
+    serve(args.host, args.port, args.db)
+    return 0
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="xgelo", description="xG-Elo Bundesliga")
     p.add_argument("--db", default=str(config.DB_PATH), help="SQLite-Datei")
@@ -268,6 +277,10 @@ def main(argv=None) -> int:
     s.add_argument("--host", default=config.HOST)
     s.add_argument("--port", type=int, default=config.PORT)
     s.set_defaults(fn=cmd_serve)
+    rn = sub.add_parser("run", help="Webseite und Aktualisierung (07:20, 23:40) in einem Prozess, ohne systemd")
+    rn.add_argument("--host", default=config.HOST)
+    rn.add_argument("--port", type=int, default=config.PORT)
+    rn.set_defaults(fn=cmd_run)
     args = p.parse_args(argv)
     try:
         return args.fn(args)

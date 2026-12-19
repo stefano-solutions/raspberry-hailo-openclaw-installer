@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #===============================================================================
-# xG-Elo Bundesliga – Installation als systemd-Dienst (Raspberry Pi OS / Debian)
+# xG-Elo Bundesliga – Installation als systemd-Dienst (Raspberry Pi OS, Debian, Ubuntu)
 #
 #   ./deploy/install.sh              Dienste einrichten, erste Daten holen, starten
 #   ./deploy/install.sh --no-import  ohne ersten Datenimport (macht später der Timer)
@@ -81,7 +81,10 @@ if $PRINT_ONLY; then
     exit 0
 fi
 
-command -v systemctl >/dev/null || die "systemd (systemctl) nicht gefunden"
+if ! command -v systemctl >/dev/null || [[ ! -d /run/systemd/system ]]; then
+    die "systemd läuft hier nicht (Container oder WSL ohne systemd?). Ohne Dienste geht es mit
+       cd $APP_DIR && python3 -m xgelo run      (Webseite und Aktualisierung in einem Prozess)"
+fi
 sudo -u "$RUN_USER" test -r "$APP_DIR/xgelo/__main__.py" \
     || die "$RUN_USER kann $APP_DIR nicht lesen – Projekt in ein Verzeichnis dieses Benutzers legen"
 
