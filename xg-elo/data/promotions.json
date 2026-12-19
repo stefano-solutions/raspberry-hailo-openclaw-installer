@@ -60,5 +60,10 @@
     "relegated": [["holstein-kiel", 17], ["vfl-bochum", 18]],
     "promoted": [["fc-koeln", 1], ["hamburger-sv", 2]],
     "note": "1. FC Heidenheim (16.) blieb nach der Relegation gegen die SV Elversberg in der Liga."
+  },
+  "2026": {
+    "relegated": [["vfl-wolfsburg", 16], ["fc-heidenheim", 17], ["st-pauli", 18]],
+    "promoted": [["schalke-04", 1], ["sv-elversberg", 2], ["sc-paderborn", 3]],
+    "note": "SC Paderborn 07 (3. der 2. Liga) gewann die Relegation gegen den VfL Wolfsburg (16.)."
   }
 }

@@ -122,7 +122,7 @@ Hier macht ClubElo keine Angaben, oder der xG-Ansatz verlangt etwas anderes:
 
 ### Auf- und Abstieg pflegen
 
-Bis 2024/25 → 2025/26 sind die Plätze in `data/promotions.json` hinterlegt.
+Bis 2025/26 → 2026/27 sind die Plätze in `data/promotions.json` hinterlegt.
 Relegationen sind dort berücksichtigt. Für spätere Saisonwechsel arbeitet das System
 automatisch: Die Absteiger werden nach der echten Abschlusstabelle sortiert (aus den
 Understat-Toren), die Aufsteiger nach der 2.-Liga-Tabelle von OpenLigaDB. Ist OpenLigaDB
@@ -132,15 +132,18 @@ Hand festlegen in `~/.local/share/xgelo/promotions.local.json`:
 ```json
 {
   "2026": {
-    "relegated": [["vfl-wolfsburg", 17], ["st-pauli", 18]],
-    "promoted":  [["sc-paderborn", 1], ["hertha-bsc", 2]],
-    "note": "Beispiel – echte Vereine und Plätze eintragen"
+    "relegated": [["vfl-wolfsburg", 16], ["fc-heidenheim", 17], ["st-pauli", 18]],
+    "promoted":  [["schalke-04", 1], ["sv-elversberg", 2], ["sc-paderborn", 3]],
+    "note": "SC Paderborn 07 (3. der 2. Liga) gewann die Relegation gegen den VfL Wolfsburg (16.)."
   }
 }
 ```
 
-Der Schlüssel ist die Saison, in die aufgestiegen wird. Die Vereinsschlüssel zeigt
-`python3 -m xgelo teams`. Danach `python3 -m xgelo compute` ausführen.
+So sieht der hinterlegte Wechsel in die Saison 2026/27 aus. Schalke übernimmt die Elo
+von Wolfsburg, Elversberg die von Heidenheim und Paderborn die von St. Pauli. Der
+Schlüssel ist die Saison, in die aufgestiegen wird; für 2027/28 also `"2027"`. Die
+Vereinsschlüssel zeigt `python3 -m xgelo teams`. Danach `python3 -m xgelo compute`
+ausführen.
 
 ## Daten
 
@@ -195,7 +198,7 @@ Umgebungsvariablen. Für die Dienste trägt man sie in `~/.local/share/xgelo/xge
 ## Entwicklung
 
 ```bash
-python3 -m unittest discover -s tests -t .     # 52 Tests, wenige Sekunden
+python3 -m unittest discover -s tests -t .     # 54 Tests, wenige Sekunden
 ```
 
 Die Tests nutzen **synthetische** Saisons (`tests/synthetic.py`). Die Vereine je Saison
