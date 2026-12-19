@@ -184,13 +184,34 @@ ausführen.
   (HTTP 429 oder 503), wartet er die verlangte Zeit, wenn sie höchstens zwei Minuten
   beträgt, und versucht es erneut. Bleibt Understat dabei, verschiebt er die übrigen
   Saisons auf den nächsten Lauf.
+  **Stand Dezember 2026:** understat.com ist seit dem 2. November 2026 nicht erreichbar,
+  und es gibt keine Aussage, ob die Seite zurückkommt. Bis dahin kommen die Daten über
+  den CSV-Import: die alten Saisons aus einer Kopie des Understat-Archivs, die laufende
+  Saison aus einer anderen Quelle.
 * **OpenLigaDB** (api.openligadb.de) liefert nur die 2.-Liga-Abschlusstabelle für
   Saisonwechsel, die nicht kuratiert sind.
 * **CSV-Import** ist für jede andere xG-Quelle gedacht:
   `python3 -m xgelo import-csv datei.csv`. Spalten: `date` (oder `kickoff`), `home`,
-  `away`, `xg_home`, `xg_away`, optional `season`, `goals_home`, `goals_away`, `id`,
-  `is_result`, `source`. Trenner `,` oder `;`, Dezimalkomma ist erlaubt. Eine `id` mit
-  Quellen-Präfix (`us:14090`, wie sie `export` schreibt) wird unverändert übernommen.
+  `away`, `xg_home`, `xg_away`, optional `goals_home`, `goals_away`, `id`, `is_result`,
+  `source`. Die üblichen Schreibweisen anderer Werkzeuge werden ebenfalls erkannt:
+  `home_team`/`away_team` und `home_xg`/`away_xg` (soccerdata, worldfootballR),
+  `h.title`/`xG.h` (Understat-JSON, mit pandas abgeflacht), `HomeTeam`/`FTHG`, die alte
+  FBref-Spielliste mit zwei `xG`-Spalten (`Home, xG, Score, xG, Away`) und deutsche
+  Kopfzeilen wie `Datum;Uhrzeit;Heim;Gast;xG Heim;xG Gast`. Trenner `,` oder `;`,
+  Dezimalkomma, UTF-8 oder Windows-1252 (Excel). Datumsangaben als `2020-09-18`,
+  `2020-09-18 18:30`, ISO 8601 mit Zeitzone (wird wie bei Understat in UTC gespeichert),
+  `18.09.2020` oder `18/09/2020`, auch mit eigener Uhrzeit-Spalte. Die Saison ergibt sich
+  aus dem Datum (Wechsel am 1. Juli). Zeilen ohne lesbares Datum oder Verein werden mit
+  Zeilennummer gemeldet. Eine `id` mit Quellen-Präfix (`us:14090`, wie sie `export`
+  schreibt) wird unverändert übernommen.
+  Jede Paarung gibt es in einer Saison genau einmal. Bringt ein Import ein Spiel, das
+  schon unter einer anderen Kennung in der Datenbank steht (gleiche Saison, gleiche
+  Heim- und Gastmannschaft), übernimmt er dessen neue Werte, statt es ein zweites Mal
+  anzulegen. Was die neue Quelle nicht hat, bleibt erhalten: Ein offenes Spiel löscht
+  kein Ergebnis, und fehlende echte Tore lassen die vorhandenen stehen. Stehen trotzdem
+  Paarungen doppelt in der Datenbank, warnt die Berechnung.
+  Verschiedene Anbieter rechnen xG mit verschiedenen Modellen. Wer Quellen mischt,
+  sollte deshalb eine Saison aus beiden Quellen vergleichen, bevor er sie kombiniert.
 
 Vereinsnamen aller Quellen werden auf einheitliche deutsche Namen abgebildet
 (`xgelo/teams.py`). Unbekannte Namen erscheinen 1:1 und werden beim Import gemeldet.
@@ -264,7 +285,7 @@ Umgebungsvariablen. Für die Dienste trägt man sie in `~/.local/share/xgelo/xge
 ## Entwicklung
 
 ```bash
-python3 -m unittest discover -s tests -t .     # 116 Tests, wenige Sekunden
+python3 -m unittest discover -s tests -t .     # 134 Tests, wenige Sekunden
 ```
 
 Die Tests nutzen **synthetische** Saisons (`tests/synthetic.py`). Die Vereine je Saison
@@ -279,6 +300,8 @@ sind echt, die xG-Werte zufällig. Damit sind geprüft:
 * Der Abruf gegen einen lokalen Testserver: Wiederholungen, `Retry-After`, defekte
   Antworten, kein Ausweichen auf die Seite, solange Understat bremst, und ein `update`,
   dessen erster Import abbricht und beim nächsten Lauf vollständig wird.
+* Der CSV-Import in den Formaten anderer Werkzeuge, und dass ein Spiel aus zwei Quellen
+  nur einmal zählt.
 
 Zusätzlich lief der Understat-Parser gegen echte, mitgeschnittene Understat-Antworten
 (Premier League 2020/21, aus den Testdaten des Open-Source-Pakets `understatapi`), und

@@ -89,7 +89,9 @@ class ScoringTest(unittest.TestCase):
 
 
 def _match(i, kickoff, xg=None):
-    return MatchRow(id=f"t:{i}", season=2026, kickoff=kickoff, home_name="Bayern Munich", away_name="Freiburg",
+    # one pairing per season, as in the real league: each game gets its own opponent
+    away = ("Freiburg", "Mainz 05", "Augsburg")[i - 1]
+    return MatchRow(id=f"t:{i}", season=2026, kickoff=kickoff, home_name="Bayern Munich", away_name=away,
                     is_result=xg is not None, xg_home=xg, xg_away=xg, goals_home=None, goals_away=None, source="t")
 
 

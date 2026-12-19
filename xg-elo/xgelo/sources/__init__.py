@@ -56,8 +56,10 @@ def _register_team(conn, source_name: str) -> str:
 def store_matches(conn, rows: list[MatchRow]) -> dict:
     """Upsert match rows. Returns counters for logging."""
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-    stats = {"inserted": 0, "updated": 0, "unchanged": 0}
+    stats = {"inserted": 0, "updated": 0, "unchanged": 0, "same_match": 0}
     unknown = set()
+    columns = ("SELECT id, season, kickoff, home, away, is_result, xg_home, xg_away, goals_home, "
+               "goals_away, source FROM matches ")
     for r in rows:
         for name in (r.home_name, r.away_name):
             if not teams.resolve(name)[3]:
@@ -66,20 +68,33 @@ def store_matches(conn, rows: list[MatchRow]) -> dict:
         away = _register_team(conn, r.away_name)
         values = (r.season, r.kickoff, home, away, int(r.is_result), r.xg_home, r.xg_away,
                   r.goals_home, r.goals_away, r.source)
-        old = conn.execute(
-            "SELECT season, kickoff, home, away, is_result, xg_home, xg_away, goals_home, "
-            "goals_away, source FROM matches WHERE id = ?", (r.id,)).fetchone()
+        old = conn.execute(columns + "WHERE id = ?", (r.id,)).fetchone()
+        if old is None:
+            # Every pairing is played once per season: the same match from another source
+            # (or a CSV with other ids) updates that row instead of counting twice. What
+            # the new source lacks stays: a fixture never erases a result, and missing
+            # real goals keep the ones already stored.
+            old = conn.execute(columns + "WHERE season = ? AND home = ? AND away = ? ORDER BY id",
+                               (r.season, home, away)).fetchone()
+            if old is not None:
+                stats["same_match"] += 1
+                if old["is_result"] and not r.is_result:
+                    stats["unchanged"] += 1
+                    continue
+                values = values[:7] + (
+                    r.goals_home if r.goals_home is not None else old["goals_home"],
+                    r.goals_away if r.goals_away is not None else old["goals_away"], r.source)
         if old is None:
             conn.execute(
                 "INSERT INTO matches(id, season, kickoff, home, away, is_result, xg_home, xg_away, "
                 "goals_home, goals_away, source, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                 (r.id, *values, now))
             stats["inserted"] += 1
-        elif tuple(old) != values:
+        elif tuple(old)[1:] != values:
             conn.execute(
                 "UPDATE matches SET season=?, kickoff=?, home=?, away=?, is_result=?, xg_home=?, "
                 "xg_away=?, goals_home=?, goals_away=?, source=?, updated_at=? WHERE id=?",
-                (*values, now, r.id))
+                (*values, now, old["id"]))
             stats["updated"] += 1
         else:
             stats["unchanged"] += 1

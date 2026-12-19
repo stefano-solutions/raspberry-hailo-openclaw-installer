@@ -169,11 +169,19 @@ def compute(conn, log=print) -> dict:
         warnings.append(msg)
         log("WARNUNG: " + msg)
 
+    stored: dict[tuple, int] = {}
+    for g in games:
+        stored[(g.season, g.home, g.away)] = stored.get((g.season, g.home, g.away), 0) + 1
+    names = {r["key"]: r["name"] for r in conn.execute("SELECT key, name FROM teams")}
     for s in seasons:
         if len(members[s]) != 18:
             warn(f"Saison {s}/{(s + 1) % 100:02d}: {len(members[s])} Vereine statt 18")
+        twice = [(h, a) for (season, h, a), n in stored.items() if season == s and n > 1]
+        if twice:
+            h, a = twice[0]
+            warn(f"Saison {s}/{(s + 1) % 100:02d}: {len(twice)} Paarung(en) mehrfach in der Datenbank "
+                 f"(z. B. {names.get(h, h)} – {names.get(a, a)}), sie zählen mehrfach in die Wertung")
     transitions = promotions.resolve(conn, seasons, members, warn)
-    names = {r["key"]: r["name"] for r in conn.execute("SELECT key, name FROM teams")}
 
     hist = model.Histogram.default()
     previous = None

@@ -126,14 +126,24 @@ def cmd_probe(args) -> int:
 
 def cmd_import_csv(args) -> int:
     from .sources import csvsource
-    with open(args.file, encoding="utf-8-sig") as fh:
-        rows = csvsource.parse_csv(fh.read(), source=args.source)
+    skipped: list[int] = []
+    rows = csvsource.parse_csv(csvsource.read_text(args.file), source=args.source, skipped=skipped)
+    if skipped:
+        lines = ", ".join(map(str, skipped[:10])) + (" …" if len(skipped) > 10 else "")
+        print(f"{len(skipped)} Zeile(n) ohne lesbares Datum oder Verein übersprungen (Zeile {lines})",
+              file=sys.stderr)
+    if not rows:
+        raise RuntimeError(f"Keine Spiele in {args.file} gefunden")
     with closing(db.connect(args.db)) as conn:
         db.init(conn)
         with db.transaction(conn):
             stats = store_matches(conn, rows)
         print(f"CSV-Import: {stats['inserted']} neu, {stats['updated']} geändert, "
-              f"{stats['unchanged']} unverändert")
+              f"{stats['unchanged']} unverändert"
+              + (f" – {stats['same_match']} davon über Saison und Paarung einem vorhandenen Spiel "
+                 "zugeordnet" if stats["same_match"] else ""))
+        if stats["unknown_names"]:
+            print("Unbekannte Vereinsnamen (Anzeige 1:1): " + ", ".join(stats["unknown_names"]))
         if not args.no_compute:
             engine.compute(conn)
     return 0
