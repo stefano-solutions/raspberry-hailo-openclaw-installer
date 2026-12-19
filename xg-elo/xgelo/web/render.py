@@ -1,7 +1,9 @@
 """HTML pages. Plain string building, no template engine (stdlib only)."""
 
+import hashlib
 from datetime import date
 from html import escape as h
+from pathlib import Path
 
 from .. import __version__, config, promotions
 from ..model import round_half_up
@@ -12,6 +14,18 @@ NAV = [("/", "Rangliste"), ("/spiele", "Spiele"), ("/vorschau", "Vorschau"), ("/
        ("/tabelle", "xG-Tabelle"),
        ("/aufstieg", "Auf- & Abstieg"), ("/system", "System"), ("/api", "API")]
 BUCKETS = config.BUCKET_LABELS
+
+
+def _asset_token() -> str:
+    """Cache buster for /static: changes whenever a static file changes."""
+    digest = hashlib.sha256()
+    for f in sorted((Path(__file__).resolve().parent / "static").iterdir()):
+        if f.is_file():
+            digest.update(f.name.encode() + b"\0" + f.read_bytes())
+    return digest.hexdigest()[:12]
+
+
+ASSET_TOKEN = _asset_token()
 
 
 # --- formatting --------------------------------------------------------------
@@ -141,14 +155,14 @@ def page(title: str, body: str, active: str, meta: dict) -> str:
 <html lang="de"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{h(title)} · xG-Elo Bundesliga</title>
-<link rel="stylesheet" href="/static/style.css?v={__version__}">
+<link rel="stylesheet" href="/static/style.css?v={ASSET_TOKEN}">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%231f6f50'/%3E%3C/svg%3E">
 </head><body>
 <header class="top"><a class="brand" href="/">xG<b>·</b>Elo <small>Bundesliga</small></a><nav>{nav}</nav></header>
 <main>{warn}{body}</main>
 <footer>Berechnet {h(computed or "noch nie")} UTC · xG-Daten: Understat · Methodik nach
 <a href="http://clubelo.com/System">ClubElo</a>, angewendet auf gerundete xG-Werte · v{__version__}</footer>
-<script src="/static/app.js?v={__version__}" defer></script>
+<script src="/static/app.js?v={ASSET_TOKEN}" defer></script>
 </body></html>"""
 
 

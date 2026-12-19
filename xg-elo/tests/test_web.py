@@ -175,6 +175,21 @@ class PagesTest(unittest.TestCase):
         text = get('/?datum=2015-03-01"><script>alert(1)</script>')[2].decode()
         self.assertNotIn("<script>alert(1)</script>", text)
 
+    def test_static_links_follow_the_file_contents(self):
+        import hashlib
+        from pathlib import Path
+        from xgelo.web import render
+        static = Path(render.__file__).resolve().parent / "static"
+        digest = hashlib.sha256()
+        for f in sorted(static.iterdir()):
+            if f.is_file():
+                digest.update(f.name.encode() + b"\0" + f.read_bytes())
+        token = digest.hexdigest()[:12]
+        text = get("/")[2].decode()
+        self.assertIn(f'href="/static/style.css?v={token}"', text)
+        self.assertIn(f'src="/static/app.js?v={token}"', text)
+        self.assertEqual(get(f"/static/style.css?v={token}")[0], 200)
+
     def test_gzip(self):
         status, headers, body = get("/spiele", {"Accept-Encoding": "gzip"})
         self.assertEqual(status, 200)
