@@ -39,8 +39,7 @@ def pct(p: float | None) -> str:
 def tilt_pct(t: float | None) -> str:
     if t is None:
         return "–"
-    v = round((t - 1) * 100, 1)
-    return f"{'+' if v >= 0 else '−'}{abs(v):.1f}%"
+    return dec((t - 1) * 100, 1, sign=True) + " %"
 
 
 def date_de(iso: str, weekday: bool = True) -> str:
@@ -53,9 +52,22 @@ def season_label(s: int) -> str:
     return queries.season_label(s)
 
 
+def dec(x: float, digits: int, sign: bool = False) -> str:
+    """German decimal: comma, typographic minus, optional plus sign (±0 for zero)."""
+    v = round(x, digits)
+    text = f"{abs(v):.{digits}f}".replace(".", ",")
+    if v == 0:
+        return ("±" if sign else "") + text
+    return ("−" if v < 0 else "+" if sign else "") + text
+
+
 def _signed(x: float) -> str:
-    v = round(x, 1)
-    return "±0,0" if v == 0 else f'{"+" if v > 0 else "−"}{abs(v):.1f}'.replace(".", ",")
+    return dec(x, 1, sign=True)
+
+
+def de(v: float) -> str:
+    """A parameter as written in German (0,075)."""
+    return str(v).replace(".", ",")
 
 
 def team_link(key: str, name: str) -> str:
@@ -346,7 +358,7 @@ def team_page(conn, meta: dict, key: str, ab: str | None, season: str | None) ->
               + "".join(_match_row(r, key) for r in rows) + "</tbody></table></div>")
     body = f"""<section class="head"><h1>{h(t["name"])}</h1>
 <p class="sub">Elo <b>{num(cur["elo"])}</b> · {status} · Tilt {tilt_pct(cur["tilt"])} ·
-Bestwert {num(t["best"]["elo"])} ({date_de(t["best"]["date"], False)}) · Tiefstwert {num(t["worst"]["elo"])}
+{f"seit {season_label(t['extremes_since'])}: " if t["extremes_since"] else ""}Bestwert {num(t["best"]["elo"])} ({date_de(t["best"]["date"], False)}) · Tiefstwert {num(t["worst"]["elo"])}
 ({date_de(t["worst"]["date"], False)})</p></section>
 <section class="card"><div class="card-head"><h2>Elo-Verlauf</h2><span class="muted">{toggle} ·
 <a href="/api/verein/{h(key)}.csv">CSV</a></span></div>{chart}
@@ -357,26 +369,26 @@ Bestwert {num(t["best"]["elo"])} ({date_de(t["best"]["date"], False)}) · Tiefst
 
 
 def _calc_table(m: dict) -> str:
-    rows = [("Elo Heim vor dem Spiel", f'{m["elo_home"]:.1f}'), ("Elo Gast vor dem Spiel", f'{m["elo_away"]:.1f}'),
-            ("Heimvorteil HFA", f'{m["hfa"]:.1f}'),
-            ("Differenz dr = Elo Heim − Elo Gast + HFA", f'{m["dr"]:.1f}'),
-            ("Erwartung E = 1 / (10<sup>−dr/400</sup> + 1)", f'{m["e_home"] * 100:.1f} %')]
+    rows = [("Elo Heim vor dem Spiel", dec(m["elo_home"], 1)), ("Elo Gast vor dem Spiel", dec(m["elo_away"], 1)),
+            ("Heimvorteil HFA", dec(m["hfa"], 1)),
+            ("Differenz dr = Elo Heim − Elo Gast + HFA", dec(m["dr"], 1)),
+            ("Erwartung E = 1 / (10<sup>−dr/400</sup> + 1)", dec(m["e_home"] * 100, 1) + " %")]
     if m["xr_home"] is not None:
         margin = abs(m["xr_home"] - m["xr_away"])
         r = m["result"]
         rows += [
             ("xG-Ergebnis (gerundet)", f'{xg(m["xg_home"])} : {xg(m["xg_away"])} → <b>{m["xr_home"]}:{m["xr_away"]}</b>'),
             ("Ergebnis R (Sieg 1, Remis ½, Niederlage 0)", "½" if r == 0.5 else f"{r:.0f}"),
-            ("ΔElo<sub>1X2</sub> = (R − E) · k, k = 20", f'{m["d_1x2"]:+.2f}'),
+            ("ΔElo<sub>1X2</sub> = (R − E) · k, k = 20", dec(m["d_1x2"], 2, sign=True)),
         ]
         if margin:
-            rows += [("Normierung Σ √m · p<sub>m</sub> / p<sub>1X2</sub>", f'{m["norm"]:.3f}'),
-                     (f"ΔElo = ΔElo<sub>1X2</sub> · √{margin} / Normierung", f'{m["delta"]:+.2f}')]
+            rows += [("Normierung Σ √m · p<sub>m</sub> / p<sub>1X2</sub>", dec(m["norm"], 3)),
+                     (f"ΔElo = ΔElo<sub>1X2</sub> · √{margin} / Normierung", dec(m["delta"], 2, sign=True))]
         else:
-            rows.append(("ΔElo (Remis: keine Tordifferenz-Gewichtung)", f'{m["delta"]:+.2f}'))
-        rows += [("Elo Heim danach", f'{m["elo_home_post"]:.1f}'), ("Elo Gast danach", f'{m["elo_away_post"]:.1f}')]
-    rows += [("Tilt Heim / Gast vor dem Spiel", f'{m["tilt_home"]:.3f} / {m["tilt_away"]:.3f}'),
-             ("Erwartete Torsumme (Histogramm · Tilt Heim · Tilt Gast)", f'{m["exp_total"]:.2f}'.replace(".", ","))]
+            rows.append(("ΔElo (Remis: keine Tordifferenz-Gewichtung)", dec(m["delta"], 2, sign=True)))
+        rows += [("Elo Heim danach", dec(m["elo_home_post"], 1)), ("Elo Gast danach", dec(m["elo_away_post"], 1))]
+    rows += [("Tilt Heim / Gast vor dem Spiel", f'{dec(m["tilt_home"], 3)} / {dec(m["tilt_away"], 3)}'),
+             ("Erwartete Torsumme (Histogramm · Tilt Heim · Tilt Gast)", dec(m["exp_total"], 2))]
     return ('<table class="calc"><tbody>' + "".join(f"<tr><th>{a}</th><td>{b}</td></tr>" for a, b in rows)
             + "</tbody></table>")
 
@@ -452,6 +464,41 @@ def fixtures_page(conn, meta: dict) -> str:
     return page("Vorschau", body, "/vorschau", meta)
 
 
+def _count(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
+
+
+def _meetings(conn, home: str, away: str, home_name: str) -> tuple[str, str]:
+    """Earlier Bundesliga meetings of the selected clubs, seen from the selected home club:
+    a one-line summary for the forecast card and the section listing every meeting."""
+    start, meetings = queries.head_to_head(conn, home, away)
+    since = season_label(start)
+    head = f'<h2>Bisherige Duelle <small>seit {since}</small></h2>'
+    if not meetings:
+        text = f"Seit {since} kein Bundesliga-Duell."
+        return text, f'<section id="bilanz">{head}<p class="empty">{text}</p></section>'
+    w = d = l = 0
+    xg_for = xg_against = 0.0
+    played = [m for m in meetings if m["xr_home"] is not None]
+    for m in played:
+        mine = m["home"] == home
+        gf, ga = (m["xr_home"], m["xr_away"]) if mine else (m["xr_away"], m["xr_home"])
+        w, d, l = w + (gf > ga), d + (gf == ga), l + (gf < ga)
+        xg_for += m["xg_home"] if mine else m["xg_away"]
+        xg_against += m["xg_away"] if mine else m["xg_home"]
+    if played:
+        n = len(played)
+        summary = (f'{_count(n, "Duell", "Duelle")} gespielt · nach xG-Ergebnis {_count(w, "Sieg", "Siege")}, '
+                   f'{d} Remis, {_count(l, "Niederlage", "Niederlagen")} für {h(home_name)} · '
+                   f'xG je Spiel {xg(xg_for / n)} : {xg(xg_against / n)}')
+    else:
+        summary = "noch kein Duell gespielt"
+    rows = "".join(_match_row(m, home) for m in meetings)
+    section = (f'<section id="bilanz">{head}<p class="muted">{summary[0].upper() + summary[1:]}</p>'
+               f'<div class="scroll"><table class="matches">{MATCH_HEAD}<tbody>{rows}</tbody></table></div></section>')
+    return f'Seit {since}: {summary} · <a href="#bilanz">alle Spiele</a>', section
+
+
 def duel_page(conn, meta: dict, home: str | None, away: str | None) -> str:
     pairs = queries.pairings(conn)
     if not pairs:
@@ -474,12 +521,14 @@ def duel_page(conn, meta: dict, home: str | None, away: str | None) -> str:
                         "ORDER BY kickoff LIMIT 1", (home, away)).fetchone()
     fixture = (f' · angesetzt am <a href="/spiel/{h(real["id"])}">{date_de(real["kickoff"])}</a>' if real else "")
     top = " · ".join(f"{a}:{b} ({pct(p)})" for a, b, p in d["top_scores"])
+    meet_line, meet_section = _meetings(conn, home, away, d["home_name"])
     detail = f"""<div class="cols even"><section class="card" id="detail"><h2>{h(d["home_name"])} – {h(d["away_name"])}</h2>
 <p class="muted">Mit den Ratings von heute{fixture}</p>
 {prob_grid(d["buckets"], big=True)}
 {outcome_bar(d["p_home"], d["p_draw"], d["p_away"])}
 <p class="legend">Heimsieg {pct(d["p_home"])} · Remis {pct(d["p_draw"])} · Auswärtssieg {pct(d["p_away"])} ·
-Elo-Erwartung {pct(d["e_home"])}<br>Wahrscheinlichste xG-Ergebnisse: {top}</p></section>
+Elo-Erwartung {pct(d["e_home"])}<br>Wahrscheinlichste xG-Ergebnisse: {top}</p>
+<p class="legend">{meet_line}</p></section>
 <section class="card"><h2>Berechnung</h2>{_calc_table(d)}</section></div>"""
     head_cells = "".join(f'<th class="n" title="{h(names[a][0])}"><a href="/verein/{h(a)}">{h(names[a][1])}</a></th>'
                          for a in clubs)
@@ -506,7 +555,8 @@ heute, Heimvorteil {num(d["hfa"])} · <a href="/api/duelle.csv">CSV</a></p>{form
 <section class="card"><h2>Jeder gegen jeden</h2>
 <p class="legend">Zeile = Heim, Spalte = Gast, sortiert nach Elo. Zahl und Farbe: Wahrscheinlichkeit eines Heimsiegs nach
 xG-Ergebnis in Prozent. Ein Klick zeigt alle 16 xG-Ergebnisse der Paarung.</p>
-{matrix}</section>"""
+{matrix}</section>
+{meet_section}"""
     return page("Duelle", body, "/duell", meta)
 
 
@@ -698,13 +748,13 @@ gewinnen (bzw. zu verlieren), p<sub>1X2</sub> die Wahrscheinlichkeit, überhaupt
 <h3>Heimvorteil (HFA)</h3>
 <p>Der Heimvorteil wird zur Elo-Differenz addiert und einmal pro Spieltag-Datum angepasst – gewinnen die
 Heimteams eines Tages mehr Elo als erwartet, steigt er:</p>
-<pre>HFA += Σ ΔElo_Heimteams · {config.HFA_UPDATE_RATE}</pre>
+<pre>HFA += Σ ΔElo_Heimteams · {de(config.HFA_UPDATE_RATE)}</pre>
 <p>Aktuell: <b>{num(meta.get("hfa"))} Elo-Punkte</b> (Startwert {config.HFA_START:.0f}).</p>
 {hfa_chart}
 <h3>Tilt</h3>
 <p>Tilt misst die Offensivität eines Teams, nicht seine Stärke (das ist die Aufgabe von Elo): Fallen in seinen
 Spielen mehr xG-Tore als erwartet, steigt er. Startwert 1:</p>
-<pre>Tilt_neu = {config.TILT_KEEP} · Tilt_alt + {config.TILT_LEARN} · Torsumme / Tilt_Gegner / erwartete_Torsumme</pre>
+<pre>Tilt_neu = {de(config.TILT_KEEP)} · Tilt_alt + {de(config.TILT_LEARN)} · Torsumme / Tilt_Gegner / erwartete_Torsumme</pre>
 
 <h2>Wahrscheinlichkeiten der xG-Ergebnisse</h2>
 <p>Wie bei ClubElo stammen die Ergebniswahrscheinlichkeiten aus einem <b>Ergebnis-Histogramm über die
@@ -737,8 +787,8 @@ Die Plätze stammen aus der realen Abschlusstabelle; {curated_text} <a href="/au
 <tr><th>Einschwingphase</th><td>{season_label(config.FIRST_SEASON)} bis {season_label(config.DISPLAY_FROM_SEASON - 1)}:
 alle Teams starten mit {config.START_ELO:.0f}, damit die Werte ab 2020 eingeschwungen sind</td></tr>
 <tr><th>k-Faktor</th><td>{config.K_FACTOR:.0f}</td></tr>
-<tr><th>HFA</th><td>Start {config.HFA_START:.0f}, Anpassung {config.HFA_UPDATE_RATE} · ΣΔElo pro Tag</td></tr>
-<tr><th>Tilt</th><td>Start {config.TILT_START:.0f}, Gewichte {config.TILT_KEEP} / {config.TILT_LEARN}</td></tr>
+<tr><th>HFA</th><td>Start {config.HFA_START:.0f}, Anpassung {de(config.HFA_UPDATE_RATE)} · ΣΔElo pro Tag</td></tr>
+<tr><th>Tilt</th><td>Start {config.TILT_START:.0f}, Gewichte {de(config.TILT_KEEP)} / {de(config.TILT_LEARN)}</td></tr>
 <tr><th>Rundung</th><td>xG auf die nächste ganze Zahl, ,5 aufwärts; Anzeige von Elo und Prozent ganzzahlig</td></tr>
 <tr><th>Histogramm</th><td>{h(hist.get("source", "–"))} · Raster {config.HIST_GRID_STEP} Elo · bis {config.GOAL_CAP} Tore je Team{f" · Datenbereich ±{num(support[1])} Elo" if support else ""}</td></tr>
 </tbody></table>

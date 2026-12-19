@@ -126,10 +126,14 @@ def team(conn, key: str) -> dict | None:
     if not hist:
         return None
     member = [r[0] for r in conn.execute("SELECT season FROM team_seasons WHERE team = ? ORDER BY season", (key,))]
-    best = max(hist, key=lambda h: h["elo"])
-    worst = min(hist, key=lambda h: h["elo"])
+    # extremes from the first displayed season on: the burn-in starts every club at the
+    # same artificial value (clubs without later history keep all of it)
+    shown = [r for r in hist if r["date"] >= f"{config.DISPLAY_FROM_SEASON}-07-01"] or hist
+    best = max(shown, key=lambda h: h["elo"])
+    worst = min(shown, key=lambda h: h["elo"])
     return {"key": key, "name": info["name"], "short": info["short"], "history": hist,
-            "seasons": member, "best": best, "worst": worst, "current": hist[-1]}
+            "seasons": member, "best": best, "worst": worst, "current": hist[-1],
+            "extremes_since": config.DISPLAY_FROM_SEASON if shown is not hist else None}
 
 
 def team_season_summary(conn, key: str) -> list[dict]:
@@ -229,6 +233,16 @@ def pairings(conn) -> list[dict]:
     except sqlite3.OperationalError:  # database from an older version: filled by the next compute
         return []
     return [_calc_row(r) for r in rows]
+
+
+def head_to_head(conn, a: str, b: str) -> tuple[int, list[dict]]:
+    """Bundesliga meetings of two clubs at both venues, played and scheduled, from the
+    first displayed season on (databases that only hold earlier seasons: all of them)."""
+    latest = conn.execute("SELECT MAX(season) FROM matches").fetchone()[0] or config.FIRST_SEASON
+    start = config.DISPLAY_FROM_SEASON if latest >= config.DISPLAY_FROM_SEASON else config.FIRST_SEASON
+    rows = conn.execute(MATCH_SELECT + " WHERE ((m.home = ? AND m.away = ?) OR (m.home = ? AND m.away = ?)) "
+                        "AND m.season >= ? ORDER BY m.kickoff, m.id", (a, b, b, a, start)).fetchall()
+    return start, [_calc_row(r) for r in rows]
 
 
 def _utc(text: str | None) -> datetime | None:

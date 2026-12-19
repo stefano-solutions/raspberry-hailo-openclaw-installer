@@ -73,6 +73,26 @@ class PagesTest(unittest.TestCase):
         self.assertEqual(series[0]["name"], "FC Bayern München")
         self.assertGreater(len(series[0]["pts"]), 90)
 
+    def test_team_extremes_skip_the_burn_in(self):
+        from unittest import mock
+        from xgelo import config, db
+        from xgelo.web import queries
+        conn = db.connect(SRV.RequestHandlerClass.db_path, readonly=True)
+        try:
+            # the test data ends before the displayed seasons: extremes over everything
+            t = queries.team(conn, "borussia-dortmund")
+            self.assertIsNone(t["extremes_since"])
+            self.assertEqual(t["worst"]["elo"], min(r["elo"] for r in t["history"]))
+            with mock.patch.object(config, "DISPLAY_FROM_SEASON", 2015):
+                t = queries.team(conn, "borussia-dortmund")
+            later = [r for r in t["history"] if r["date"] >= "2015-07-01"]
+            self.assertEqual(t["extremes_since"], 2015)
+            self.assertEqual((t["best"]["elo"], t["worst"]["elo"]),
+                             (max(r["elo"] for r in later), min(r["elo"] for r in later)))
+            self.assertGreaterEqual(t["worst"]["date"], "2015-07-01")
+        finally:
+            conn.close()
+
     def test_system_page_shows_forecast_quality(self):
         text = get("/system")[2].decode()
         self.assertIn("Prognosegüte", text)
@@ -95,8 +115,39 @@ class PagesTest(unittest.TestCase):
         default = get("/duell?heim=fc-koeln&gast=fc-koeln")[2].decode()   # invalid pair: top two clubs
         self.assertEqual(len(re.findall(r'<td class="m hit"', default)), 1)
 
+    def test_duel_page_lists_earlier_meetings(self):
+        import sqlite3
+        conn = sqlite3.connect(SRV.RequestHandlerClass.db_path)
+        rows = conn.execute(
+            "SELECT m.home, c.xr_home, c.xr_away FROM matches m LEFT JOIN match_calc c ON c.match_id = m.id "
+            "WHERE (m.home = 'fc-koeln' AND m.away = 'bayern-muenchen') "
+            "OR (m.home = 'bayern-muenchen' AND m.away = 'fc-koeln')").fetchall()
+        conn.close()
+        played = [(h, a) if home == "fc-koeln" else (a, h) for home, h, a in rows if h is not None]
+        w = sum(f > a for f, a in played)
+        d = sum(f == a for f, a in played)
+        self.assertGreater(len(played), 2)
+        text = get("/duell?heim=fc-koeln&gast=bayern-muenchen")[2].decode()
+        section = re.search(r'<section id="bilanz">(.*?)</section>', text, re.S).group(1)
+        self.assertIn("seit 2014/15", section)   # the test data ends before the displayed seasons
+        self.assertEqual(section.count('<tr><td class="when">'), len(rows))   # played and scheduled
+        self.assertIn(f"{len(played)} Duelle gespielt", section)
+        self.assertIn(f"{d} Remis", section)
+        self.assertIn(f"{w} Sieg", section)
+        card = re.search(r'<section class="card" id="detail">(.*?)</section>', text, re.S).group(1)
+        self.assertIn(f'Seit 2014/15: {len(played)} Duelle gespielt', card)   # summary next to the forecast
+        self.assertIn('<a href="#bilanz">alle Spiele</a>', card)
+        from xgelo import db
+        from xgelo.web import render
+        conn = db.connect(SRV.RequestHandlerClass.db_path, readonly=True)
+        try:   # a club that never played in the league
+            line, section = render._meetings(conn, "fc-koeln", "sv-elversberg", "Köln")
+            self.assertEqual(line, "Seit 2014/15 kein Bundesliga-Duell.")
+            self.assertIn(line, section)
+        finally:
+            conn.close()
+
     def test_duel_page_before_first_compute_with_pairings(self):
-        import shutil
         import sqlite3
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "old.sqlite")
