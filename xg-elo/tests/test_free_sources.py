@@ -2,6 +2,7 @@
 fixture list, and xG entered by hand - against local stand-ins, never the internet."""
 
 import contextlib
+import dataclasses
 import http.server
 import io
 import json
@@ -11,7 +12,7 @@ import tempfile
 import threading
 import unittest
 import urllib.parse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 from xgelo import __main__ as cli, teams
@@ -334,6 +335,73 @@ class XgscoreTest(unittest.TestCase):
         self.assertEqual(n, 2)
         row = self.conn.execute("SELECT xg_home, xg_away FROM matches WHERE id = 'oldb:5'").fetchone()
         self.assertEqual(tuple(row), (0.8, 2.9))
+
+    def test_pages_of_games_to_come_teach_the_club_spelling(self):
+        body = xgscore_page("Freiburg", "Stuttgart", None, None, "December 20, 2026").replace(
+            b"Freiburg vs Stuttgart xG", "Freiburg — Stuttgart  xG".encode())   # as the site writes it
+        self.assertIsNone(xgscore.parse_match_page(body))
+        self.assertEqual(xgscore.page_pairing(body), ("Freiburg", "Stuttgart"))
+        self.assertEqual(xgscore.page_pairing(xgscore_page("Bayern Munich", "Union Berlin", (7, 0), (3.81, 0.41),
+                                                           "September 18, 2026")), ("Bayern Munich", "Union Berlin"))
+        # unplayed page on the league page -> remembered, so the clubs' spelling is known
+        with db.transaction(self.conn):
+            store_matches(self.conn, [MatchRow(id="oldb:6", season=2026, kickoff="2026-11-01 15:30:00",
+                                               home_name="VfB Stuttgart", away_name="Hamburger SV",
+                                               is_result=False, xg_home=None, xg_away=None, goals_home=2,
+                                               goals_away=0, source="openligadb")])
+        _Free.pages["/bundesliga/freiburg-stuttgart/xg-statistics"] = (200, "text/html", body)
+        _Free.pages["/bundesliga/stuttgart-hamburg/xg-statistics"] = (200, "text/html", xgscore_page(
+            "Stuttgart", "Hamburg", (2, 0), (1.9, 0.4), "November 1, 2026"))
+        n, _log = self.fill()
+        self.assertIn("/bundesliga/stuttgart-hamburg/xg-statistics", _Free.hits)
+        self.assertEqual(n, 2)
+
+    def test_games_of_last_season_come_from_the_dated_page(self):
+        # known only from an old archive copy: no score, no xG
+        with db.transaction(self.conn):
+            store_matches(self.conn, [MatchRow(id=f"us:{i}", season=2025, kickoff=k, home_name=h, away_name=a,
+                                               is_result=False, xg_home=None, xg_away=None, goals_home=None,
+                                               goals_away=None, source="understat") for i, k, h, a in (
+                (1, "2026-02-13 19:30:00", "FC Bayern München", "VfL Wolfsburg"),
+                (2, "2026-03-01 14:30:00", "Hamburger SV", "FC Bayern München"))])
+        _Free.pages["/bundesliga/bayern-munich-wolfsburg-13-02-26/xg-statistics"] = (200, "text/html", xgscore_page(
+            "Bayern Munich", "Wolfsburg", (4, 0), (3.2, 0.5), "February 13, 2026"))
+        log = []
+        with mock.patch.object(xgscore, "BASE", BASE):
+            n = xgscore.fill(self.conn, 2026, log=log.append, client=quiet_client(), sleep=lambda s: None,
+                             now=self.now, earlier=[2025])
+        self.assertEqual(n, 2)          # oldb:1 of this season and us:1
+        row = self.conn.execute("SELECT goals_home, goals_away, xg_home, xg_away, is_result FROM matches "
+                                "WHERE id = 'us:1'").fetchone()
+        self.assertEqual(tuple(row), (4, 0, 3.2, 0.5, 1))
+        self.assertIn("/bundesliga/hamburg-bayern-munich-01-03-26/xg-statistics", _Free.hits)   # asked, not there
+        self.assertIn("3 noch ohne", log[0])
+        # the page that was not there is not asked again for a while
+        _Free.hits = []
+        with mock.patch.object(xgscore, "BASE", BASE):
+            xgscore.fill(self.conn, 2026, log=log.append, client=quiet_client(), sleep=lambda s: None,
+                         now=self.now, earlier=[2025])
+        self.assertNotIn("/bundesliga/hamburg-bayern-munich-01-03-26/xg-statistics", _Free.hits)
+        with mock.patch.object(xgscore, "BASE", BASE):
+            xgscore.fill(self.conn, 2026, log=log.append, client=quiet_client(), sleep=lambda s: None,
+                         now=self.now + timedelta(days=15), earlier=[2025])
+        self.assertIn("/bundesliga/hamburg-bayern-munich-01-03-26/xg-statistics", _Free.hits)
+
+    def test_last_seasons_real_dates_and_scores_come_from_openligadb(self):
+        placeholder = MatchRow(id="us:1", season=2025, kickoff="2026-02-14 14:30:00", home_name="FC Bayern München",
+                               away_name="VfL Wolfsburg", is_result=False, xg_home=None, xg_away=None,
+                               goals_home=None, goals_away=None, source="understat")
+        with db.transaction(self.conn):
+            store_matches(self.conn, [placeholder])
+        real = dataclasses.replace(placeholder, kickoff="2026-02-13 19:30:00", goals_home=4, goals_away=0)
+        with mock.patch.object(openligadb, "fetch_matches", return_value=openligadb_matches([real])) as fetch:
+            log = []
+            self.assertEqual(cli.last_season_schedule(self.conn, 2026, log=log.append), 1)
+            self.assertEqual(cli.last_season_schedule(self.conn, 2026, log=log.append), 0)   # once is enough
+        self.assertEqual(fetch.call_count, 1)
+        row = self.conn.execute("SELECT kickoff, goals_home, goals_away, is_result FROM matches WHERE season = 2025"
+                                ).fetchall()
+        self.assertEqual([tuple(r) for r in row], [("2026-02-13 19:30:00", 4, 0, 0)])   # one game, still no xG
 
     def test_a_page_remembered_with_unknown_clubs_is_read_again(self):
         with db.transaction(self.conn):   # learned before "Bayern"/"Borussia" were known names

@@ -250,8 +250,14 @@ FBref zeigt seit Januar 2026 keine xG mehr. Für alte Saisons gibt es freie Arch
   geht jeder Lauf direkt zur richtigen Seite. Die Ligaseite verlinkt nur den aktuellen
   Spieltag. Für frühere Spieltage lernt xG-Elo aus den bekannten Seiten, wie xgscore.io
   jeden Verein in der Adresse schreibt (`bayern-munich`, `borussia-d`, `cologne`), und
-  setzt die Adresse daraus zusammen. Fehlen viele Spiele, dauert das Nachholen wegen der
-  40 Seiten je Lauf ein paar Läufe. Quelle `xgscore.io`. Die
+  setzt die Adresse daraus zusammen; auch Seiten noch nicht gespielter Partien zählen
+  dafür. Fehlen viele Spiele, dauert das Nachholen wegen der 40 Seiten je Lauf ein paar
+  Läufe.
+  Auch Spiele der **Vorsaison** ohne xG holt `update` dort nach, etwa die nach der
+  letzten Kopie im Webarchiv. Ältere Duelle haben eine Seite mit dem Datum in der
+  Adresse (`/bundesliga/borussia-d-mainz-13-02-26/xg-statistics`). Weil eine alte
+  Archivkopie nur vorläufige Termine kennt, holt `update` dafür einmal den Spielplan der
+  Vorsaison mit echten Terminen und Ergebnissen von OpenLigaDB. Quelle `xgscore.io`. Die
   Nutzungsbedingungen von xgscore.io ließen sich von hier aus nicht prüfen (die Seite
   war in der Entwicklungsumgebung gesperrt); sie gelten trotzdem. Den Aufbau der
   Seiten kennt der Code nur aus den Titeln und Texten, die Suchmaschinen zeigen: Ändert

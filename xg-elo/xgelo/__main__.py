@@ -99,6 +99,28 @@ def gather(seasons: list[int], now: int, log=print) -> tuple[list, list[int], bo
     return rows, failed, schedule
 
 
+def last_season_schedule(conn, now: int, log=print) -> int:
+    """Real dates and scores of last season's games known only from an old archive copy
+    (no score, a placeholder kickoff), from OpenLigaDB. They are needed to find the games
+    on xgscore.io. Nothing is fetched once every game of that season has its score."""
+    from . import manual
+    from .sources import openligadb
+    prev = now - 1
+    gaps = [r for r in manual.played_without_xg(conn, season=prev) if r["goals_home"] is None]
+    if not gaps or not config.USE_OPENLIGADB_FIXTURES:
+        return 0
+    try:
+        fixtures = openligadb.parse_matches(openligadb.fetch_matches(prev), prev)
+    except Exception as exc:   # network or format: xgscore.io still tries the known dates
+        log(f"OpenLigaDB-Spielplan {_label(prev)} nicht verfügbar: {exc}")
+        return 0
+    with db.transaction(conn):
+        store_matches(conn, [f for f in fixtures if f.goals_home is not None])
+    fixed = len(gaps) - sum(r["goals_home"] is None for r in manual.played_without_xg(conn, season=prev))
+    log(f"OpenLigaDB {_label(prev)}: Termin und Ergebnis für {fixed} von {len(gaps)} Spielen ohne xG")
+    return fixed
+
+
 def _update(conn, args) -> int:
     db.init(conn)
     now = current_season()
@@ -121,8 +143,9 @@ def _update(conn, args) -> int:
         print("Unbekannte Vereinsnamen (Anzeige 1:1): " + ", ".join(stats["unknown_names"]))
     if config.USE_XGSCORE and now in seasons:
         from .sources import xgscore
+        last_season_schedule(conn, now)
         try:
-            xgscore.fill(conn, now)
+            xgscore.fill(conn, now, earlier=[now - 1])   # last season: games after the last archive copy
         except Exception as exc:     # a site that changed: the rest of the update still counts
             print(f"xgscore.io: {exc}", file=sys.stderr)
     _fetch_second_division(conn, print)

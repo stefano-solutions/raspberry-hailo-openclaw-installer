@@ -32,9 +32,13 @@ SOURCE = "xgscore.io"
 MAX_PAGES = 40          # match pages per run, at most
 PAUSE = 3.0             # seconds between two requests
 CACHE = "xgscore_pages"  # meta key: {path: [home key, away key]}
+MISSING = "xgscore_missing"  # meta key: {dated path: day it was not there}
+MISSING_DAYS = 14       # a dated page that was not there is asked again after this
 LINK = re.compile(r"""href=["'](?:https?://(?:www\.)?xgscore\.io)?(/bundesliga/[a-z0-9-]+/xg-statistics)/?["']""")
 TITLE = re.compile(r"(?P<home>.+?)\s+(?P<hg>\d+)\s*[-–:]\s*(?P<ag>\d+)\s+(?P<away>.+?)\s+xG\b.*?"
                    r"Bundesliga,\s*(?P<date>[A-Z][a-z]+\s+\d{1,2},\s*\d{4})")
+# a game still to come: "Freiburg — Stuttgart  xG (Expected goals) Stats, Bundesliga, ..."
+FIXTURE = re.compile(r"^(?P<home>.+?)\s+(?:[—–-]|vs\.?)\s+(?P<away>.+?)\s+xG\b.*?Bundesliga,")
 
 
 class _Text(HTMLParser):
@@ -97,6 +101,13 @@ def parse_match_page(body: bytes) -> dict | None:
         return None
     return {"home": m["home"].strip(), "away": m["away"].strip(), "day": day.isoformat(),
             "goals": (hg, ag), "xg": (float(xg[1]), float(xg[2]))}
+
+
+def page_pairing(body: bytes) -> tuple[str, str] | None:
+    """The two clubs of any match page, played or not, from its title."""
+    title, _text = page_text(body)
+    m = TITLE.search(title) or FIXTURE.search(title)
+    return (m["home"].strip(), m["away"].strip()) if m else None
 
 
 class _Site:
@@ -169,12 +180,22 @@ def club_slugs(cache: dict) -> dict[str, str]:
     return {key: max(v, key=v.get) for key, v in votes.items()}
 
 
+def _guess_slug(key: str) -> str:
+    """A club not seen on the site yet: its shortest name ("Wolfsburg", "St. Pauli")."""
+    display, _short, aliases = teams.CLUBS.get(key, (key, "", []))
+    names = [n for n in (display, *aliases) if len(teams.normalize(n)) > 3]
+    return teams.slugify(min(names, key=len) if names else key)
+
+
 def fill(conn, season: int, log=print, client: Client | None = None, sleep=None,
-         now: datetime | None = None) -> int:
-    """xG from xgscore.io for every played game of `season` without xG. Returns how many
-    games got values."""
+         now: datetime | None = None, earlier=()) -> int:
+    """xG from xgscore.io for every played game of `season` without xG, then for the
+    games of the `earlier` seasons without xG. The page of a pairing shows its latest
+    meeting; an earlier one has its own page with the date in the address
+    (/bundesliga/borussia-d-mainz-13-02-26/xg-statistics). Returns how many games got values."""
     games = [dict(r) for r in manual.played_without_xg(conn, now, season)]
-    if not games:
+    past = [dict(r) for s in earlier if s != season for r in manual.played_without_xg(conn, now, s)]
+    if not games and not past:
         return 0
     try:
         site = _Site(client or Client(), sleep or time.sleep, MAX_PAGES)
@@ -187,31 +208,42 @@ def fill(conn, season: int, log=print, client: Client | None = None, sleep=None,
     by_pair = {tuple(v): p for p, v in cache.items()}
     wanted = {(g["home"], g["away"]): g for g in games}
     found: dict = {}
+    found_past: list = []
     seen: set[str] = set()
+    today = (now or datetime.now()).date()
+    missing_pages: dict = {p: d for p, d in (db.get_meta(conn, MISSING, {}) or {}).items()
+                           if today - datetime.strptime(d, "%Y-%m-%d").date() < timedelta(days=MISSING_DAYS)}
 
-    def read(path: str):
+    def fetch(path: str) -> bytes | None:
         seen.add(path)
         try:
-            body = site.get(path)
+            return site.get(path)
         except FetchError as exc:
             if exc.status in BACKOFF:
                 raise
+            if exc.status in (404, 410):
+                missing_pages[path] = today.isoformat()
             return None
+
+    def read(path: str):
+        body = fetch(path)
         if body is None:
             return None
         page = parse_match_page(body)
-        if page:
-            pair = (teams.resolve(page["home"])[0], teams.resolve(page["away"])[0])
+        names = page_pairing(body)
+        if names:                  # a game still to come also teaches the clubs' spelling
+            pair = (teams.resolve(names[0])[0], teams.resolve(names[1])[0])
             cache[path] = list(pair)
-            if pair in wanted:
+            if page and pair in wanted:
                 found[pair] = page
         return page
 
     try:
-        for pair in list(wanted):                      # known pages first
-            if pair in by_pair:
-                read(by_pair[pair])
-        if len(found) < len(wanted):                   # then look for the others
+        if wanted:
+            for pair in list(wanted):                      # known pages first
+                if pair in by_pair:
+                    read(by_pair[pair])
+        if len(found) < len(wanted) or past:               # then look for the others
             links: set[str] = set()
             for path in LEAGUE_PAGES:
                 try:
@@ -222,7 +254,7 @@ def fill(conn, season: int, log=print, client: Client | None = None, sleep=None,
                     links.update(LINK.findall(body.decode("utf-8", errors="replace")))
             todo = [g for pair, g in wanted.items() if pair not in found]
             for path in sorted(links - set(cache), key=lambda p: (-_likely(p, todo), p)):
-                if len(found) == len(wanted) or site.asked >= site.budget:
+                if len(found) == len(wanted) and not past or site.asked >= site.budget:
                     break
                 read(path)
         slugs = club_slugs(cache)                      # earlier matchdays: address from the clubs
@@ -232,6 +264,18 @@ def fill(conn, season: int, log=print, client: Client | None = None, sleep=None,
             path = f"/bundesliga/{slugs[pair[0]]}-{slugs[pair[1]]}/xg-statistics"
             if path not in seen:
                 read(path)
+        for g in past:                                 # earlier seasons: the dated page
+            if site.asked >= site.budget:
+                break
+            day = datetime.strptime(g["kickoff"][:10], "%Y-%m-%d")
+            home, away = (slugs.get(k) or _guess_slug(k) for k in (g["home"], g["away"]))
+            path = f"/bundesliga/{home}-{away}-{day:%d-%m-%y}/xg-statistics"
+            if path in missing_pages:                  # not there a few days ago: not asked again yet
+                continue
+            body = fetch(path)
+            page = parse_match_page(body) if body else None
+            if page and (teams.resolve(page["home"])[0], teams.resolve(page["away"])[0]) == (g["home"], g["away"]):
+                found_past.append((g, page))
     except FetchError as exc:
         log(f"xgscore.io bittet um eine Pause (HTTP {exc.status}) – der Rest folgt beim nächsten Lauf")
     if site.refused:
@@ -240,8 +284,8 @@ def fill(conn, season: int, log=print, client: Client | None = None, sleep=None,
     entered, notes = 0, []
     with db.transaction(conn):
         db.set_meta(conn, CACHE, cache)
-        for pair, page in found.items():
-            g = wanted[pair]
+        db.set_meta(conn, MISSING, missing_pages)
+        for g, page in [(wanted[pair], page) for pair, page in found.items()] + found_past:
             kickoff = datetime.strptime(g["kickoff"][:10], "%Y-%m-%d").date()
             page_day = datetime.strptime(page["day"], "%Y-%m-%d").date()
             name = f"{g['home_name']} – {g['away_name']}"
@@ -253,9 +297,12 @@ def fill(conn, season: int, log=print, client: Client | None = None, sleep=None,
                 notes.append(f"{name}: Ergebnis {page['goals'][0]}:{page['goals'][1]} passt nicht zu "
                              f"{real[0]}:{real[1]} – übersprungen")
                 continue
+            if None in real:       # a game known only from an old copy: the score from the page
+                conn.execute("UPDATE matches SET goals_home = ?, goals_away = ? WHERE id = ?",
+                             (*page["goals"], g["id"]))
             manual.set_xg(conn, g["id"], *page["xg"], source=SOURCE)
             entered += 1
-    missing = len(wanted) - entered
+    missing = len(wanted) + len(past) - entered
     log(f"xgscore.io: {entered} Spiel{'' if entered == 1 else 'e'} mit xG eingetragen"
         + (f", {missing} noch ohne ({site.asked} Seiten abgerufen)" if missing else f" ({site.asked} Seiten abgerufen)"))
     for note in notes:
