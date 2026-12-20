@@ -43,6 +43,12 @@ def _asset_token() -> str:
 
 
 ASSET_TOKEN = _asset_token()
+# Stylesheet and script go into every page: no second request that a browser could
+# block or upgrade (seen with iPhone Safari over Tailscale: the page came, its stylesheet
+# not). /static/ still serves the files.
+_STATIC = Path(__file__).resolve().parent / "static"
+INLINE_CSS = (_STATIC / "style.css").read_text(encoding="utf-8")
+INLINE_JS = (_STATIC / "app.js").read_text(encoding="utf-8")
 
 
 # --- formatting --------------------------------------------------------------
@@ -177,14 +183,14 @@ def page(title: str, body: str, active: str, meta: dict) -> str:
 <html lang="de"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{h(title)} · xG-Elo Bundesliga</title>
-<link rel="stylesheet" href="/static/style.css?v={ASSET_TOKEN}">
+<style>{INLINE_CSS}</style>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%231f6f50'/%3E%3C/svg%3E">
 </head><body>
 <header class="top"><a class="brand" href="/">xG<b>·</b>Elo <small>Bundesliga</small></a><nav>{nav}</nav></header>
 <main>{warn}{body}</main>
 <footer>Berechnet {h(computed or "noch nie")} UTC · {src} · Methodik nach
 <a href="http://clubelo.com/System">ClubElo</a>, angewendet auf gerundete xG-Werte · v{__version__}</footer>
-<script src="/static/app.js?v={ASSET_TOKEN}" defer></script>
+<script>{INLINE_JS}</script>
 </body></html>"""
 
 

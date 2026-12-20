@@ -80,8 +80,8 @@ class PagesTest(unittest.TestCase):
     def test_matches_open_on_the_current_matchday(self):
         text = get("/spiele")[2].decode()
         self.assertIn('<nav class="md-jump"', text)
-        self.assertEqual(len(re.findall(r"data-jump", text)), 1)
-        self.assertNotIn("data-jump", get("/spiele?saison=2014")[2].decode())   # an old season opens at the top
+        self.assertEqual(len(re.findall(r'<h2 id="st\d+" data-jump>', text)), 1)
+        self.assertNotIn('" data-jump>', get("/spiele?saison=2014")[2].decode())   # an old season opens at the top
 
     def test_numbers_for_every_part_of_the_1x2_bar(self):
         text = get("/")[2].decode()
@@ -283,9 +283,12 @@ class PagesTest(unittest.TestCase):
                 digest.update(f.name.encode() + b"\0" + f.read_bytes())
         token = digest.hexdigest()[:12]
         text = get("/")[2].decode()
-        self.assertIn(f'href="/static/style.css?v={token}"', text)
-        self.assertIn(f'src="/static/app.js?v={token}"', text)
-        self.assertEqual(get(f"/static/style.css?v={token}")[0], 200)
+        # stylesheet and script are in the page itself (no second request to fail)
+        self.assertIn("<style>" + (static / "style.css").read_text(encoding="utf-8") + "</style>", text)
+        self.assertIn("<script>" + (static / "app.js").read_text(encoding="utf-8") + "</script>", text)
+        self.assertNotIn('href="/static/', text)
+        self.assertEqual(render.ASSET_TOKEN, token)
+        self.assertEqual(get(f"/static/style.css?v={token}")[0], 200)      # still served
 
     def test_gzip(self):
         status, headers, body = get("/spiele", {"Accept-Encoding": "gzip"})
