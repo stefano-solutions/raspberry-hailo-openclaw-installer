@@ -14,7 +14,7 @@ import urllib.parse
 from datetime import datetime, timezone
 from unittest import mock
 
-from xgelo import __main__ as cli
+from xgelo import __main__ as cli, teams
 from xgelo import config, db, manual
 from xgelo.sources import MatchRow, openligadb, store_matches, understat, wayback, xgscore
 from xgelo.web import queries, render
@@ -302,6 +302,12 @@ class XgscoreTest(unittest.TestCase):
         self.assertEqual(page, {"home": "Borussia M'gladbach", "away": "Augsburg", "day": "2026-01-11",
                                 "goals": (4, 0), "xg": (3.06, 1.61)})
         self.assertIsNone(xgscore.parse_match_page(xgscore_page("A", "B", None, None, "May 1, 2027")))
+
+    def test_club_names_of_the_site(self):
+        # as they appear in xgscore.io's page titles
+        for name in ("Bayern Munich", "Union Berlin", "Borussia M'gladbach", "Augsburg", "Hamburg", "Stuttgart",
+                     "Red Bull Leipzig", "Freiburg", "Hoffenheim", "St. Pauli", "Wolfsburg", "Koln"):
+            self.assertTrue(teams.resolve(name)[3], name)
 
     def test_played_games_get_their_xg_and_the_pages_are_remembered(self):
         n, log = self.fill()

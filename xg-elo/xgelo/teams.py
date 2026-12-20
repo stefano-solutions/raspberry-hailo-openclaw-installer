@@ -9,7 +9,7 @@ import unicodedata
 CLUBS = {
     "bayern-muenchen": ("FC Bayern München", "FCB", ["Bayern Munich", "Bayern München", "FC Bayern", "Bayern"]),
     "borussia-dortmund": ("Borussia Dortmund", "BVB", ["Dortmund", "BVB"]),
-    "rb-leipzig": ("RB Leipzig", "RBL", ["RasenBallsport Leipzig", "Leipzig"]),
+    "rb-leipzig": ("RB Leipzig", "RBL", ["RasenBallsport Leipzig", "Red Bull Leipzig", "Leipzig"]),
     "bayer-leverkusen": ("Bayer 04 Leverkusen", "B04", ["Bayer Leverkusen", "Leverkusen"]),
     "borussia-moenchengladbach": ("Borussia Mönchengladbach", "BMG", [
         "Borussia M.Gladbach", "Bor. Mönchengladbach", "Mönchengladbach", "Gladbach", "M'gladbach"]),
