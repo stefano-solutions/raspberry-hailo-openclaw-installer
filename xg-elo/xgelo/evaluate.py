@@ -15,7 +15,7 @@ from dataclasses import asdict, dataclass
 
 from . import config
 
-N = 4  # display buckets per team: 0, 1, 2, X (3 or more)
+N = len(config.BUCKET_LABELS)  # display buckets per team: 0, 1, 2, 3, X (4 or more)
 
 
 def tendency(xr_home: int, xr_away: int) -> int:
@@ -24,7 +24,7 @@ def tendency(xr_home: int, xr_away: int) -> int:
 
 
 def field(xr_home: int, xr_away: int) -> int:
-    """Index of the 4x4 field (home bucket * 4 + away bucket)."""
+    """Index of the grid field (home bucket * N + away bucket)."""
     return min(xr_home, N - 1) * N + min(xr_away, N - 1)
 
 
@@ -40,7 +40,7 @@ def rps(p, outcome: int) -> float:
 class Scored:
     season: int
     p: tuple            # home, draw, away
-    fields: list        # 16 probabilities, home bucket major
+    fields: list        # N*N probabilities, home bucket major
     tendency: int
     field: int
 
@@ -63,10 +63,13 @@ class Scores:
 
 def scored(rows) -> list[Scored]:
     """Played matches with a forecast. rows: dicts with season, p_home, p_draw, p_away,
-    buckets (4x4) and the rounded xG result xr_home / xr_away."""
+    buckets (N x N) and the rounded xG result xr_home / xr_away. Grids of another
+    size (a database computed by an older version) are skipped."""
     out = []
     for r in rows:
         if r.get("xr_home") is None or r.get("xr_away") is None or r.get("p_home") is None or not r.get("buckets"):
+            continue
+        if len(r["buckets"]) != N:
             continue
         out.append(Scored(r["season"], (r["p_home"], r["p_draw"], r["p_away"]),
                           [v for row in r["buckets"] for v in row],

@@ -13,10 +13,13 @@ from xgelo.web import queries, render
 from . import synthetic
 
 
+N = evaluate.N
+
+
 def row(season, p, xr, buckets=None):
-    flat = buckets or [1 / 16] * 16
+    flat = buckets or [1 / N ** 2] * N ** 2
     return {"season": season, "p_home": p[0], "p_draw": p[1], "p_away": p[2],
-            "buckets": [flat[i * 4:(i + 1) * 4] for i in range(4)], "xr_home": xr[0], "xr_away": xr[1]}
+            "buckets": [flat[i * N:(i + 1) * N] for i in range(N)], "xr_home": xr[0], "xr_away": xr[1]}
 
 
 class ScoringTest(unittest.TestCase):
@@ -33,7 +36,7 @@ class ScoringTest(unittest.TestCase):
 
     def test_report_survives_json(self):
         rows = [{"season": 2015, "p_home": 0.5, "p_draw": 0.3, "p_away": 0.2,
-                 "buckets": [[0.1, 0.05, 0.02, 0.01]] * 4, "xr_home": h, "xr_away": a}
+                 "buckets": [[0.1, 0.05, 0.02, 0.01, 0.01]] * 5, "xr_home": h, "xr_away": a}
                 for h, a in ((1, 0), (1, 1), (0, 2), (3, 1))]
         rep = evaluate.report(rows, 2015)
         back = evaluate.from_json(json.loads(json.dumps(evaluate.to_json(rep))))
@@ -47,9 +50,10 @@ class ScoringTest(unittest.TestCase):
         self.assertEqual(evaluate.tendency(2, 1), 0)
         self.assertEqual(evaluate.tendency(1, 1), 1)
         self.assertEqual(evaluate.tendency(0, 3), 2)
-        self.assertEqual(evaluate.field(5, 0), 12)   # X:0
-        self.assertEqual(evaluate.field(1, 2), 6)
-        self.assertEqual(evaluate.field(4, 7), 15)   # X:X
+        self.assertEqual(evaluate.field(5, 0), 20)   # X:0 (X = 4 or more)
+        self.assertEqual(evaluate.field(1, 2), 7)
+        self.assertEqual(evaluate.field(3, 1), 16)   # 3 has its own row
+        self.assertEqual(evaluate.field(4, 7), 24)   # X:X
 
     def test_base_rate_forecast_scores_like_the_yardstick(self):
         results = [(2, 0), (1, 1), (0, 1), (1, 0), (3, 3), (2, 1)]

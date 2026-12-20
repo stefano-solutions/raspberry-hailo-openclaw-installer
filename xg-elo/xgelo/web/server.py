@@ -169,7 +169,9 @@ class Handler(BaseHTTPRequestHandler):
             season = int(q["saison"]) if q.get("saison", "").isdigit() else None
             rows = []
             for r in queries.matches(conn, season=season):
-                b = [v for row in (r["buckets"] or [[None] * 4] * 4) for v in row]
+                n = len(config.BUCKET_LABELS)
+                grid = r["buckets"] if r["buckets"] and len(r["buckets"]) == n else [[None] * n] * n
+                b = [v for row in grid for v in row]
                 rows.append([r["kickoff"][:10], r["home_name"], r["away_name"], _r(r["xg_home"]), _r(r["xg_away"]),
                              r["xr_home"], r["xr_away"], _r(r["elo_home"], 1), _r(r["elo_away"], 1), _r(r["hfa"], 1),
                              _r(r["e_home"], 4), _r(r["p_home"], 4), _r(r["p_draw"], 4), _r(r["p_away"], 4),
@@ -201,10 +203,10 @@ class Handler(BaseHTTPRequestHandler):
             advice = (db.get_meta(conn, "kicktipp") or {}).get("advice") or {}
             rows = [[r["kickoff"][:10], r["home_name"], r["away_name"], f'{a["tip"][0]}:{a["tip"][1]}', _r(a["ev"], 3),
                      _r(a["p_tendency"], 4), _r(a["p_home"], 4), _r(a["p_draw"], 4), _r(a["p_away"], 4),
-                     f'{a["best"][0]}:{a["best"][1]}', _r(a["best_ev"], 3)]
+                     f'{a["favourite"][0]}:{a["favourite"][1]}', _r(a["favourite_ev"], 3)]
                     for r in queries.fixtures(conn) for a in [advice.get(r["id"])] if a]
             header = ["Date", "Home", "Away", "Tip", "ExpectedPoints", "P_Tendency", "P_Home", "P_Draw", "P_Away",
-                      "BestTip", "BestExpectedPoints"]
+                      "FavouriteTip", "FavouriteExpectedPoints"]
             return self.send(200, _csv(rows, header), csv_type)
         return self.send(404, b"unknown endpoint\n", "text/plain; charset=utf-8")
 

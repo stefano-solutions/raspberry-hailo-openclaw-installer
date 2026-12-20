@@ -216,7 +216,7 @@ td.grid-cell { width: 1%; padding-top: 3px; padding-bottom: 3px; }
 .bar .ba { background: var(--s1); }
 .card .bar { height: 26px; line-height: 26px; font-size: 13px; margin-top: 14px; }
 
-/* 4x4 xG-result grid: one blue ramp, value printed in every cell */
+/* 5x5 xG-result grid: one blue ramp, value printed in every cell */
 table.pg { border-collapse: separate; border-spacing: 2px; font-size: 10px; line-height: 1; }
 table.pg th, table.pg td { padding: 0; border: 0; text-align: center; background: none; }
 table.pg th { color: var(--ink-2); font-weight: 600; font-size: 9.5px; min-width: 10px; }

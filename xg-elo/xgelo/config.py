@@ -42,8 +42,9 @@ KICKTIPP_POINTS = tuple(int(x) for x in os.environ.get("XGELO_KICKTIPP", "4,3,2"
 
 # Rounded xG goals above this value are folded into it for the histogram.
 GOAL_CAP = 6
-# Display buckets: 0, 1, 2 and "X" (= 3 or more).
-BUCKET_LABELS = ("0", "1", "2", "X")
+# Display buckets: 0, 1, 2, 3 and "X" (= 4 or more) per team: the 5x5 grid.
+BUCKET_LABELS = ("0", "1", "2", "3", "X")
+BUCKET_TOP = len(BUCKET_LABELS) - 1      # goals at or above this fall into "X"
 
 # Result histogram over the Elo difference (local-linear Gaussian kernel, adaptive width).
 HIST_GRID_MIN = -1000

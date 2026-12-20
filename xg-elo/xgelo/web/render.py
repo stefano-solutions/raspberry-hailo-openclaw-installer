@@ -115,21 +115,29 @@ def _heat(p: float) -> str:
     return f"{min(p / 0.4, 1.0):.3f}"
 
 
+def grid_labels(n: int) -> tuple:
+    """Row/column labels of a stored grid: 0 … n-2 and X (a grid computed by an
+    older version may be smaller than today's)."""
+    return tuple(str(i) for i in range(n - 1)) + ("X",)
+
+
 def prob_grid(buckets, actual: tuple | None = None, big: bool = False) -> str:
     if not buckets:
         return ""
-    hit = (min(actual[0], 3), min(actual[1], 3)) if actual else None
+    n = len(buckets)
+    labels = grid_labels(n)
+    hit = (min(actual[0], n - 1), min(actual[1], n - 1)) if actual else None
     cls = "pg big" if big else "pg"
     rows = [f'<table class="{cls}"><thead><tr><th class="corner">{"Heim↓ Gast→" if big else ""}</th>'
-            + "".join(f"<th>{b}</th>" for b in BUCKETS) + "</tr></thead><tbody>"]
-    for i in range(4):
+            + "".join(f"<th>{b}</th>" for b in labels) + "</tr></thead><tbody>"]
+    for i in range(n):
         cells = []
-        for j in range(4):
+        for j in range(n):
             p = buckets[i][j]
             mark = " hit" if hit == (i, j) else ""
             cells.append(f'<td class="c{mark}" style="--p:{_heat(p)}" '
-                         f'title="xG-Ergebnis {BUCKETS[i]}:{BUCKETS[j]}: {pct(p)}">{round_half_up(p * 100)}</td>')
-        rows.append(f"<tr><th>{BUCKETS[i]}</th>{''.join(cells)}</tr>")
+                         f'title="xG-Ergebnis {labels[i]}:{labels[j]}: {pct(p)}">{round_half_up(p * 100)}</td>')
+        rows.append(f"<tr><th>{labels[i]}</th>{''.join(cells)}</tr>")
     rows.append("</tbody></table>")
     return "".join(rows)
 
@@ -320,7 +328,7 @@ MATCH_HEAD = ('<thead><tr><th>Datum</th><th>Heim</th><th class="n">xG</th><th ti
               'darunter das echte Ergebnis">xG-Erg.</th><th class="n">xG</th><th>Gast</th><th class="n" title="Elo vor dem Spiel (Heim/Gast)">'
               'Elo</th><th class="n" title="Elo-Erwartung inkl. Heimvorteil (Remis = halber Sieg)">Elo %</th>'
               '<th>1 · X · 2</th><th title="Wahrscheinlichkeit jedes xG-Ergebnisses vor dem Spiel: Zeilen Heim, '
-              'Spalten Gast, X = 3 oder mehr">xG-Ergebnisse (%)</th><th class="n" title="Elo-Änderung">±</th></tr></thead>')
+              'Spalten Gast, X = 4 oder mehr">xG-Ergebnisse (%)</th><th class="n" title="Elo-Änderung">±</th></tr></thead>')
 
 
 def matches_page(conn, meta: dict, season: str | None, team: str | None) -> str:
@@ -383,7 +391,7 @@ def matches_page(conn, meta: dict, season: str | None, team: str | None) -> str:
     body = f"""<section class="head"><h1>{h(title)}</h1>
 <p class="sub">{total} Partien · xG am Spielende, auf ganze Zahlen gerundet = xG-Ergebnis</p>{form}</section>
 <p class="legend">Das Raster zeigt vor jedem Spiel die Wahrscheinlichkeit jedes xG-Ergebnisses: Zeilen = Heim-Tore
-0, 1, 2, X · Spalten = Gast-Tore 0, 1, 2, X · <b>X</b> = 3 oder mehr. Das tatsächliche xG-Ergebnis ist umrahmt;
+0, 1, 2, 3, X · Spalten = Gast-Tore 0, 1, 2, 3, X · <b>X</b> = 4 oder mehr. Das tatsächliche xG-Ergebnis ist umrahmt;
 unter dem xG-Ergebnis steht das echte.</p>
 {"".join(parts) or '<p class="empty">Keine Spiele.</p>'}"""
     return page(title, body, "/spiele", meta)
@@ -586,11 +594,12 @@ def fixtures_page(conn, meta: dict) -> str:
     head = ('<thead><tr><th>Datum</th><th>Heim</th><th>Gast</th><th class="n">Elo %</th><th class="n">1</th>'
             '<th class="n">X</th><th class="n">2</th>'
             + "".join(f'<th class="n r">{a}:{b}</th>' for a in BUCKETS for b in BUCKETS) + "</tr></thead>")
+    size = len(BUCKETS)
     trs = []
     for m in rows:
         cells = "".join(f'<td class="n r" style="--p:{_heat(m["buckets"][a][b])}" '
                         f'title="{BUCKETS[a]}:{BUCKETS[b]}">{round_half_up(m["buckets"][a][b] * 100)}</td>'
-                        for a in range(4) for b in range(4))
+                        for a in range(size) for b in range(size)) if len(m["buckets"]) == size else ""
         trs.append(f'<tr><td class="when"><a href="/spiel/{h(m["id"])}">{date_de(m["kickoff"])}</a></td>'
                    f'<td>{team_link(m["home"], m["home_name"])}</td><td>{team_link(m["away"], m["away_name"])}</td>'
                    f'<td class="n">{pct(m["e_home"])}</td><td class="n">{pct(m["p_home"])}</td>'
@@ -600,14 +609,14 @@ def fixtures_page(conn, meta: dict) -> str:
     body = f"""<section class="head"><h1>Vorschau</h1>
 <p class="sub">{len(rows)} offene Partien · berechnet mit den aktuellen Ratings, Heimvorteil {num(meta.get("hfa"))} ·
 <a href="/api/vorschau.csv">CSV</a></p></section>
-<p class="legend">Spalten <b>H:G</b> = Wahrscheinlichkeit des xG-Ergebnisses in Prozent (gerundet), X = 3 oder mehr.</p>
+<p class="legend">Spalten <b>H:G</b> = Wahrscheinlichkeit des xG-Ergebnisses in Prozent (gerundet), X = 4 oder mehr.</p>
 {table}"""
     return page("Vorschau", body, "/vorschau", meta)
 
 
 KICKTIPP_STRATEGIES = {
-    "favourite": "Favorit 2:1 (die Empfehlung)",
-    "expected": "Tipp mit den meisten erwarteten Punkten",
+    "expected": "Meiste erwartete Punkte (die Empfehlung)",
+    "favourite": "Favorit 2:1",
     "likely": "Wahrscheinlichstes xG-Ergebnis",
     "home": "Immer 2:1 für die Heimmannschaft",
 }
@@ -636,8 +645,9 @@ def kicktipp_page(conn, meta: dict) -> str:
         for m in games:
             a = advice[m["id"]]
             alt = " · ".join(f"{_score(t)} {dec(ev, 2)}" for t0, t1, ev in a["alternatives"] for t in [(t0, t1)])
-            note = (f'<br><small class="muted">nach xG-Rechnung vorn: {_score(a["best"])} ({dec(a["best_ev"], 2)})</small>'
-                    if a["best"] != a["tip"] else "")
+            fav = a.get("favourite") or a["tip"]
+            note = (f'<br><small class="muted">Favorit {_score(fav)}: {dec(a["favourite_ev"], 2)}</small>'
+                    if fav != a["tip"] else "")
             trs.append(
                 f'<tr><td class="when"><a href="/spiel/{h(m["id"])}">{date_de(m["kickoff"])}</a></td>'
                 f'<td>{team_link(m["home"], m["home_name"])} – {team_link(m["away"], m["away_name"])}</td>'
@@ -650,7 +660,7 @@ def kicktipp_page(conn, meta: dict) -> str:
                      '<th>Datum</th><th>Spiel</th><th class="n">Tipp</th>'
                      '<th class="n" title="Erwartete Kicktipp-Punkte für diesen Tipp, gerechnet auf xG-Ergebnisse '
                      '(mit echten Toren kommt weniger heraus, siehe unten)">erw. Pkt (xG)</th>'
-                     '<th class="n" title="Wahrscheinlichkeit, dass die Tendenz stimmt (mindestens die Tendenz-Punkte)">'
+                     '<th class="n" title="Wahrscheinlichkeit, dass die Tendenz des Tipps stimmt (mindestens die Tendenz-Punkte)">'
                      'Tendenz</th><th class="n" title="Wahrscheinlichkeit für ein Remis">Remis</th>'
                      '<th>andere Tipps (erw. Pkt)</th></tr></thead><tbody>' + "".join(trs) + "</tbody></table></div>")
     if not parts:
@@ -661,7 +671,7 @@ def kicktipp_page(conn, meta: dict) -> str:
     if bt:
         rows = []
         for key in sorted(bt["overall"], key=lambda k: -bt["overall"][k]):
-            vs = bt["vs_favourite"].get(key)
+            vs = (bt.get("vs_recommended") or {}).get(key)
             vs_txt = (f'{dec(vs[0], 3, sign=True)} ± {dec(vs[1], 3)}' if vs else "–")
             rows.append(f'<tr><td>{KICKTIPP_STRATEGIES.get(key, key)}</td><td class="n"><b>{dec(bt["overall"][key], 3)}</b></td>'
                         f'<td class="n">{num(bt["overall"][key] * 306)}</td><td class="n">{vs_txt}</td></tr>')
@@ -671,10 +681,10 @@ def kicktipp_page(conn, meta: dict) -> str:
             for x in bt["seasons"])
         promised = ""
         if bt.get("promised"):
-            share = bt["overall"]["favourite"] / bt["promised"]
+            share = bt["overall"]["expected"] / bt["promised"]
             promised = (f'<p class="legend"><b>Erwartete Punkte richtig lesen:</b> Auf die xG-Ergebnisse gerechnet versprach der '
-                        f'Favorit-Tipp im Schnitt {dec(bt["promised"], 2)} Punkte, mit den echten Toren kamen '
-                        f'{dec(bt["overall"]["favourite"], 2)} heraus – rund {round(share * 100)} %. Gerundete xG sind '
+                        f'empfohlene Tipp im Schnitt {dec(bt["promised"], 2)} Punkte, mit den echten Toren kamen '
+                        f'{dec(bt["overall"]["expected"], 2)} heraus – rund {round(share * 100)} %. Gerundete xG sind '
                         f'berechenbarer als echte Tore (Glück, Pfosten, Torwart fallen heraus). Für den Vergleich der Tipps '
                         f'untereinander taugen die Zahlen, als Punkteprognose sind sie zu hoch.</p>')
         evidence = f"""<section class="card"><h2>Was hätte es gebracht?</h2>
@@ -682,7 +692,7 @@ def kicktipp_page(conn, meta: dict) -> str:
 xG-Ergebnis-Wahrscheinlichkeiten eines Histogramms, das nur die Saisons davor kannte, und gewertet mit den echten Toren.
 Punkte nach der Regel {rule[0]}/{rule[1]}/{rule[2]}.</p>
 <div class="scroll"><table class="plain"><thead><tr><th>Strategie</th><th class="n">Pkt/Spiel</th>
-<th class="n">je Saison</th><th class="n" title="Unterschied zu Favorit 2:1 je Spiel, mit 95-%-Intervall">gegen Favorit 2:1</th>
+<th class="n">je Saison</th><th class="n" title="Unterschied zur Empfehlung je Spiel, mit 95-%-Intervall">gegen Empfehlung</th>
 </tr></thead><tbody>{"".join(rows)}</tbody></table></div>
 {promised}
 <details class="table-view"><summary>Je Saison</summary><div class="scroll"><table class="plain"><thead><tr><th>Saison</th>
@@ -692,18 +702,21 @@ Punkte nach der Regel {rule[0]}/{rule[1]}/{rule[2]}.</p>
     body = f"""<section class="head"><h1>Kicktipp</h1>
 <p class="sub">Was tippen? Punkte nach der Kicktipp-Standardregel: exaktes Ergebnis {rule[0]}, richtige Tordifferenz
 {rule[1]} (nicht bei Remis), richtige Tendenz {rule[2]}. <a href="/api/kicktipp.csv">CSV</a></p></section>
-<p class="note"><b>Kurz:</b> Tipp den Favoriten mit <b>2:1</b> (auswärts 1:2). Die Punkte kommen fast nur aus der
-richtigen Tendenz; kein Ergebnis-Feintuning hat in den letzten Saisons mehr gebracht. Ein Remis zu tippen lohnt sich
-praktisch nie, und das wahrscheinlichste xG-Ergebnis (oft 1:1) zu tippen kostet viele Punkte pro Saison.</p>
+<p class="note"><b>Kurz:</b> Der Tipp ist das Ergebnis mit den meisten erwarteten Kicktipp-Punkten nach den
+xG-Ergebnis-Wahrscheinlichkeiten von xG-Elo. Meist ist das 2:1 bzw. 1:2: Alle Siegtipps teilen sich die Tendenz-Punkte,
+ein Tor Vorsprung ist der häufigste Sieg und 2:1 dabei das häufigste Ergebnis. Bei ausgeglichenen Spielen wird es 1:1,
+bei klaren Favoriten 3:1. Wo es vom einfachen „Favorit 2:1“ abweicht, steht dessen Wert darunter – in der Rückrechnung
+sind beide gleich gut.</p>
 {"".join(parts)}
 {evidence}
 <section class="card"><h2>Wie es gerechnet wird</h2>
-<p>Grundlage sind die eigenen <b>xG-Ergebnis-Wahrscheinlichkeiten</b> von xG-Elo – dieselben wie im 4×4-Raster jedes
+<p>Grundlage sind die eigenen <b>xG-Ergebnis-Wahrscheinlichkeiten</b> von xG-Elo – dieselben wie im 5×5-Raster jedes
 Spiels, nur vollständig bis 6:6: das Histogramm der gerundeten xG-Ergebnisse über der Elo-Differenz, verschoben um den Tilt
 beider Vereine. Für jeden möglichen Tipp ergeben sich daraus die erwarteten Kicktipp-Punkte, als wäre das xG-Ergebnis das
-echte. Favorit ist, wessen Sieg wahrscheinlicher ist. „Nach xG-Rechnung vorn“ zeigt, wenn ein anderer Tipp mehr erwartete
-Punkte hat – oft 1:1, weil gerundete xG häufig 1:1 enden; echte Spiele tun das seltener, und in der Rückrechnung oben hat
-dieser Tipp im Schnitt weniger Punkte gebracht als der Favorit mit 2:1.</p></section>"""
+echte, und getippt wird der Tipp mit den meisten erwarteten Punkten. Die erwarteten Punkte eines Siegtipps sind
+2 × P(Sieg) + P(gleiche Tordifferenz) + P(genau dieses Ergebnis) (bei der Regel 4/3/2); deshalb entscheidet vor allem die
+Tendenz. 1:1 wird gewählt, wenn ein Remis wahrscheinlich genug ist – gerundete xG enden etwas öfter 1:1 als echte Spiele,
+das kostet in der Rückrechnung ein wenig, im Rahmen des Zufalls.</p></section>"""
     return page("Kicktipp", body, "/kicktipp", meta)
 
 
@@ -797,7 +810,7 @@ heute, Heimvorteil {num(d["hfa"])} · <a href="/api/duelle.csv">CSV</a></p>{form
 {detail}
 <section class="card"><h2>Jeder gegen jeden</h2>
 <p class="legend">Zeile = Heim, Spalte = Gast, sortiert nach Elo. Zahl und Farbe: Wahrscheinlichkeit eines Heimsiegs nach
-xG-Ergebnis in Prozent. Ein Klick zeigt alle 16 xG-Ergebnisse der Paarung.</p>
+xG-Ergebnis in Prozent. Ein Klick zeigt alle 25 xG-Ergebnisse der Paarung.</p>
 {matrix}</section>
 {meet_section}"""
     return page("Duelle", body, "/duell", meta)
@@ -885,7 +898,7 @@ def _forecast_section(conn) -> str:
         f'<td class="n">{pct(t.hit_base)}</td></tr>'
         f'<tr><th scope="row">RPS der 1X2-Wahrscheinlichkeiten (0 = perfekt)</th><td class="n">{dec3(t.rps)}</td>'
         f'<td class="n">{dec3(t.rps_base)}</td></tr>'
-        f'<tr><th scope="row">Wahrscheinlichkeit des eingetretenen Felds im 4×4-Raster (geometrisches Mittel)</th>'
+        f'<tr><th scope="row">Wahrscheinlichkeit des eingetretenen Felds im 5×5-Raster (geometrisches Mittel)</th>'
         f'<td class="n">{pct1(t.field_p)}</td><td class="n">{pct1(t.field_p_base)}</td></tr>'
         '</tbody></table></div>')
     season_rows = "".join(
@@ -1036,7 +1049,7 @@ der Heimvorteil schon in dr steckt.{support_note}</p>
 {curve_table}
 <p>Der Tilt beider Teams verschiebt anschließend die erwartete Torsumme (Histogramm-Mittel · Tilt Heim · Tilt
 Gast), ohne die Sieg-/Remis-/Niederlagen-Wahrscheinlichkeiten zu verändern – Stärke bleibt Sache von Elo.
-Angezeigt werden die 16 Felder 0, 1, 2 und X (3 oder mehr) für beide Teams, auf ganze Prozent gerundet.</p>
+Angezeigt werden die 25 Felder 0, 1, 2, 3 und X (4 oder mehr) für beide Teams, auf ganze Prozent gerundet.</p>
 {totals}
 <p>Ratings und Histogramm hängen voneinander ab (die Normierung der Tordifferenz nutzt p<sub>m</sub>). Deshalb wird
 die ganze Historie wiederholt durchgerechnet, bis sich kein Rating mehr um mehr als {config.FIT_TOLERANCE} Elo
@@ -1082,7 +1095,7 @@ def api_page(meta: dict) -> str:
 <tr><td><a href="/api/spiele.csv"><code>/api/spiele.csv</code></a></td>
 <td>Alle Spiele (<code>?saison=2020</code>): xG, xG-Ergebnis, Elo vorher, HFA, Wahrscheinlichkeiten, ΔElo</td></tr>
 <tr><td><a href="/api/vorschau.csv"><code>/api/vorschau.csv</code></a> · <a href="/api/Fixtures"><code>/api/Fixtures</code></a></td>
-<td>Offene Partien mit 1X2 und den 16 xG-Ergebnis-Wahrscheinlichkeiten (R:0-0 … R:X-X)</td></tr>
+<td>Offene Partien mit 1X2 und den 25 xG-Ergebnis-Wahrscheinlichkeiten (R:0-0 … R:X-X)</td></tr>
 <tr><td><a href="/api/duelle.csv"><code>/api/duelle.csv</code></a></td>
 <td>Jeder gegen jeden: alle Paarungen der aktuellen Vereine mit den Ratings von heute, 1X2 und R:0-0 … R:X-X</td></tr>
 <tr><td><a href="/api/status.json"><code>/api/status.json</code></a></td><td>Zeitpunkt von Berechnung und letztem Abruf,

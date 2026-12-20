@@ -278,15 +278,17 @@ def tilted_distribution(P: list[float], target_total: float) -> list[float]:
 
 
 def bucket_grid(P: list[float]) -> list[list[float]]:
-    """4x4 grid: home goals 0,1,2,X (rows) x away goals 0,1,2,X (columns); X = 3+."""
-    grid = [[0.0] * 4 for _ in range(4)]
+    """Display grid: home goals 0,1,2,3,X (rows) x away goals 0,1,2,3,X (columns); X = 4+
+    (config.BUCKET_LABELS)."""
+    top = config.BUCKET_TOP
+    grid = [[0.0] * (top + 1) for _ in range(top + 1)]
     for (h, a), p in zip(CELLS, P):
-        grid[min(h, 3)][min(a, 3)] += p
+        grid[min(h, top)][min(a, top)] += p
     return grid
 
 
 def bucket_of(h: int, a: int) -> tuple[int, int]:
-    return min(h, 3), min(a, 3)
+    return min(h, config.BUCKET_TOP), min(a, config.BUCKET_TOP)
 
 
 def predict(dr: float, tilt_home: float, tilt_away: float, hist: Histogram) -> dict:

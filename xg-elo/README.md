@@ -84,13 +84,13 @@ Protokoll: `data/remote-control.log`.
 | Pfad | Inhalt |
 |---|---|
 | `/` | Rangliste mit Elo, letzter Änderung, Tilt und Verlauf. Mit `?datum=JJJJ-MM-TT` an jedem Tag seit 2014. Rechts die nächsten Spiele. |
-| `/spiele` | Alle Spiele einer Saison nach Spieltagen. Je Spiel: xG, xG-Ergebnis mit dem echten Ergebnis darunter, Elo vorher, 1-X-2 und das **4×4-Raster der xG-Ergebnisse** (0, 1, 2, X für beide Teams, X = 3+). Filter nach Saison und Verein; die laufende Saison öffnet beim aktuellen Spieltag. |
+| `/spiele` | Alle Spiele einer Saison nach Spieltagen. Je Spiel: xG, xG-Ergebnis mit dem echten Ergebnis darunter, Elo vorher, 1-X-2 und das **5×5-Raster der xG-Ergebnisse** (0, 1, 2, 3, X für beide Teams, X = 4+). Filter nach Saison und Verein; die laufende Saison öffnet beim aktuellen Spieltag. |
 | `/spiel/<id>` | Einzelnes Spiel: xG- und echtes Ergebnis, Quelle der xG, großes Wahrscheinlichkeitsraster, die komplette Rechnung (E, ΔElo, Normierung, HFA, Tilt) und der Elo-Verlauf beider Teams in dieser Saison. |
 | `/verein/<verein>` | Elo-Graph des Vereins mit Auf- und Abstiegen, Saisonbilanz und Spielliste. |
-| `/vorschau` | Offene Partien mit 1-X-2 und allen 16 xG-Ergebnis-Wahrscheinlichkeiten. |
-| `/duell` | **Jeder gegen jeden:** für jede Paarung der aktuellen 18 Bundesligisten das 4×4-Raster und 1-X-2 mit den Ratings von heute (`?heim=…&gast=…`), die bisherigen Duelle der beiden seit 2019/20 mit Bilanz nach xG-Ergebnis und die Matrix aller 306 Paarungen mit der Heimsieg-Wahrscheinlichkeit. |
+| `/vorschau` | Offene Partien mit 1-X-2 und allen 25 xG-Ergebnis-Wahrscheinlichkeiten. |
+| `/duell` | **Jeder gegen jeden:** für jede Paarung der aktuellen 18 Bundesligisten das 5×5-Raster und 1-X-2 mit den Ratings von heute (`?heim=…&gast=…`), die bisherigen Duelle der beiden seit 2019/20 mit Bilanz nach xG-Ergebnis und die Matrix aller 306 Paarungen mit der Heimsieg-Wahrscheinlichkeit. |
 | `/tabelle` | Die Tabelle, wenn jedes Spiel mit seinem gerundeten xG-Ergebnis geendet hätte, daneben die echten Punkte derselben Spiele und **Glück / Pech** (echte minus xG-Punkte). |
-| `/kicktipp` | **Was tippen?** Für die nächsten drei Spieltage der Tipp (der Favorit mit 2:1, auswärts 1:2), seine erwarteten Kicktipp-Punkte, die Wahrscheinlichkeit für die richtige Tendenz und die anderen Tipps. Grundlage sind die eigenen **xG-Ergebnis-Wahrscheinlichkeiten** (dieselben wie im 4×4-Raster, vollständig bis 6:6, mit Tilt); jeder Tipp wird so gerechnet, als wäre das xG-Ergebnis das echte. Dazu die Rückrechnung ohne Blick in die Zukunft, gewertet mit den echten Toren: Ab 2019/20 bringt Favorit 2:1 1,35 Punkte je Spiel (412 je Saison), der Tipp mit den meisten erwarteten Punkten 1,32 (er tippt auch 1:1, weil gerundete xG oft 1:1 enden), das wahrscheinlichste xG-Ergebnis 1,22. Die erwarteten Punkte sind auf xG gerechnet und deshalb zu hoch (versprochen 1,59, echt 1,35); für den Vergleich der Tipps taugen sie. CSV: `/api/kicktipp.csv`. |
+| `/kicktipp` | **Was tippen?** Für die nächsten drei Spieltage der Tipp mit den meisten erwarteten Kicktipp-Punkten, die Wahrscheinlichkeit für seine Tendenz, die anderen Tipps und, wo er abweicht, der Wert von „Favorit 2:1“. Grundlage sind die eigenen **xG-Ergebnis-Wahrscheinlichkeiten** (dieselben wie im 5×5-Raster, vollständig bis 6:6, mit Tilt); jeder Tipp wird so gerechnet, als wäre das xG-Ergebnis das echte. Meist ist der Tipp 2:1 bzw. 1:2 (alle Siegtipps teilen sich die Tendenz-Punkte, ein Tor Vorsprung ist der häufigste Sieg), bei ausgeglichenen Spielen 1:1, bei klaren Favoriten 3:1. Dazu die Rückrechnung ohne Blick in die Zukunft, gewertet mit den echten Toren: Ab 2019/20 bringt der empfohlene Tipp 1,32 Punkte je Spiel, Favorit 2:1 1,35 (im Rahmen des Zufalls gleich), das wahrscheinlichste xG-Ergebnis 1,22. Die erwarteten Punkte sind auf xG gerechnet und deshalb zu hoch (rund 1,6 versprochen, 1,3 echt); für den Vergleich der Tipps taugen sie. CSV: `/api/kicktipp.csv`. |
 | `/aufstieg` | Welcher Aufsteiger welche Elo übernommen hat. |
 | `/system` | Betrieb (fehlende Daten mit Ursache und Befehl), Methodik, aktuelle Parameter, xG-Quellen, Ergebnis-Histogramm, HFA-Verlauf und Prognosegüte ohne Blick in die Zukunft (Trefferquote, RPS und Kalibrierung gegenüber einer Prognose ohne Elo, je Saison; das Histogramm wird dafür zu Beginn jeder Saison nur aus den Spielen davor geschätzt). |
 | `/api` | CSV-Schnittstellen im Stil der ClubElo-API (siehe unten). |
@@ -150,7 +150,7 @@ Hier macht ClubElo keine Angaben, oder der xG-Ansatz verlangt etwas anderes:
 * **Tilt ohne Einfluss auf die Stärke.** Tilt verschiebt nur die erwartete Torsumme. Das
   geschieht durch Umgewichten innerhalb jeder Tordifferenz, deshalb bleiben Sieg, Remis
   und Niederlage unverändert.
-* **Anzeige im 4×4-Raster** 0, 1, 2, X für beide Teams (X = 3 oder mehr). Prozent und
+* **Anzeige im 5×5-Raster** 0, 1, 2, 3, X für beide Teams (X = 4 oder mehr). Prozent und
   Elo werden ganzzahlig angezeigt, gerechnet wird ungerundet.
 * **Auf- und Abstieg.** Ein Aufsteiger hat keine eigenen xG-Daten. Er übernimmt deshalb
   die Elo eines Absteigers, und zwar nach Platz: Der Erste der 2. Liga bekommt die Elo
@@ -439,7 +439,7 @@ sind echt, die xG-Werte zufällig. Damit sind geprüft:
 
 * Rundung, Elo-Formeln und die Normierung der Tordifferenz (erwarteter Austausch bleibt
   erhalten).
-* Symmetrie und Monotonie des Histogramms, Tilt und das 4×4-Raster.
+* Symmetrie und Monotonie des Histogramms, Tilt und das 5×5-Raster.
 * Nullsumme je Spiel, HFA-Tagesupdate und Elo-Übernahme bei Auf- und Abstieg (kuratiert,
   OpenLigaDB-Reihenfolge, unbestätigt).
 * Alle Seiten und CSV-Schnittstellen, gzip und eine leere Datenbank.

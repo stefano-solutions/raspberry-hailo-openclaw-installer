@@ -64,7 +64,7 @@ CREATE TABLE IF NOT EXISTS match_calc (
     p_home      REAL NOT NULL,
     p_draw      REAL NOT NULL,
     p_away      REAL NOT NULL,
-    buckets     TEXT NOT NULL,              -- JSON 4x4 [home 0,1,2,X][away 0,1,2,X]
+    buckets     TEXT NOT NULL,              -- JSON 5x5 [home 0,1,2,3,X][away 0,1,2,3,X]
     top_scores  TEXT NOT NULL,              -- JSON [[h, a, p], ...] most likely
     xr_home     INTEGER,                    -- rounded xG result (NULL for fixtures)
     xr_away     INTEGER,
@@ -128,7 +128,7 @@ CREATE TABLE IF NOT EXISTS pairings (
     p_home      REAL NOT NULL,
     p_draw      REAL NOT NULL,
     p_away      REAL NOT NULL,
-    buckets     TEXT NOT NULL,              -- JSON 4x4 like match_calc
+    buckets     TEXT NOT NULL,              -- JSON 5x5 like match_calc
     top_scores  TEXT NOT NULL,
     PRIMARY KEY (home, away)
 );

@@ -2,18 +2,17 @@
 
 The probabilities are the site's: the histogram of rounded xG results over the
 pre-match Elo difference dr, tilted to both clubs' tilt (model.predict, the full
-7x7 distribution behind the 4x4 grids). Every tip's expected Kicktipp points are
+7x7 distribution behind the 5x5 grids). Every tip's expected Kicktipp points are
 computed against it as if the xG result were the real one.
 
 Points: Kicktipp's default rule, exact result 4, right goal difference 3 (not for
 draws), right tendency 2 (configurable: XGELO_KICKTIPP="4,3,2").
 
-The recommendation is the favourite's 2:1 (1:2 away), the favourite being the
-side whose win is more likely in that distribution. A walk-forward backtest on this
-database (see backtest, shown on /kicktipp) finds no choice of score that beats it;
-the points come from the tendency. Taking the tip with the most expected points
-instead also tips 1:1 at times (rounded xG often end 1:1) and scored a little less.
-That tip is shown next to the recommendation when it differs.
+The tip is the score with the most expected points in that distribution. It is
+2:1 or 1:2 most of the time (all win tips share 2 x P(win); a one-goal margin is the
+most common one, and 2:1 its most common score), 1:1 in balanced games, 3:1 for
+clear favourites. The favourite's plain 2:1 is shown next to it when it differs; a
+walk-forward backtest on this database (shown on /kicktipp) finds both equally good.
 """
 
 import math
@@ -61,12 +60,13 @@ def _outcomes(P: list[float]) -> tuple[float, float, float]:
 def advise(P: list[float]) -> dict:
     ev = expected_points(P)
     p_home, p_draw, p_away = _outcomes(P)
-    tip = favourite_tip(p_home, p_away)
-    best = max(ev, key=ev.get)
+    tip = max(ev, key=ev.get)
+    fav = favourite_tip(p_home, p_away)
     others = sorted((t for t in ev if t != tip), key=lambda t: -ev[t])[:4]
-    return {"tip": list(tip), "ev": ev[tip], "p_tendency": p_home if tip[0] > tip[1] else p_away,
+    p_tendency = p_home if tip[0] > tip[1] else p_away if tip[0] < tip[1] else p_draw
+    return {"tip": list(tip), "ev": ev[tip], "p_tendency": p_tendency,
             "p_home": p_home, "p_draw": p_draw, "p_away": p_away,
-            "best": list(best), "best_ev": ev[best],
+            "favourite": list(fav), "favourite_ev": ev[fav],
             "alternatives": [[t[0], t[1], ev[t]] for t in others]}
 
 
@@ -76,10 +76,10 @@ def backtest(rows: list[tuple]) -> dict | None:
     rows: (season, dr, tilt_home, tilt_away, xr_home, xr_away, goals_home, goals_away)
     of rated games in time order. Tips are scored against the real goals."""
     seasons = sorted({r[0] for r in rows if r[0] >= BACKTEST_FROM})
-    names = ("favourite", "expected", "likely", "home")
+    names = ("expected", "favourite", "likely", "home")
     total, per = defaultdict(float), defaultdict(lambda: defaultdict(float))
     games, diffs = defaultdict(int), defaultdict(list)
-    promised = 0.0                     # expected points of the favourite's tip, on xG results
+    promised = 0.0                     # expected points of the recommended tip, on xG results
     for season in seasons:
         past = [(r[1], r[4], r[5]) for r in rows if r[0] < season]
         if len(past) < 300:
@@ -91,13 +91,13 @@ def backtest(rows: list[tuple]) -> dict | None:
             p_home, _p_draw, p_away = _outcomes(P)
             tips = {"favourite": favourite_tip(p_home, p_away), "expected": max(ev, key=ev.get),
                     "likely": model.CELLS[max(range(len(P)), key=P.__getitem__)], "home": (2, 1)}
-            fav = points(tips["favourite"], (gh, ga))
-            promised += ev[tips["favourite"]]
+            base = points(tips["expected"], (gh, ga))
+            promised += ev[tips["expected"]]
             for n in names:
                 p = points(tips[n], (gh, ga))
                 total[n] += p
                 per[n][season] += p
-                diffs[n].append(p - fav)
+                diffs[n].append(p - base)
             games[season] += 1
     n_all = sum(games.values())
     if not n_all:
@@ -110,7 +110,7 @@ def backtest(rows: list[tuple]) -> dict | None:
     return {"games": n_all, "rule": list(rule()),
             "overall": {n: total[n] / n_all for n in names},
             "promised": promised / n_all,
-            "vs_favourite": {n: ci(diffs[n]) for n in names if n != "favourite"},
+            "vs_recommended": {n: ci(diffs[n]) for n in names if n != "expected"},
             "seasons": [{"season": s, "games": games[s], **{n: per[n][s] / games[s] for n in names}}
                         for s in sorted(games)]}
 

@@ -61,7 +61,7 @@ class PagesTest(unittest.TestCase):
     def test_match_page_shows_grid_and_history(self):
         text = get(f"/spiel/{MATCH_ID}")[2].decode()
         self.assertIn('class="pg big"', text)
-        self.assertEqual(len(re.findall(r'<td class="c( hit)?"', text)), 16)
+        self.assertEqual(len(re.findall(r'<td class="c( hit)?"', text)), 25)      # the 5x5 grid
         self.assertIn('class="c hit"', text)
         self.assertIn('id="match-chart"', text)
 
@@ -93,13 +93,21 @@ class PagesTest(unittest.TestCase):
         text = get(f"/spiel/{MATCH_ID}")[2].decode()
         self.assertRegex(text, r"(voriges|nächstes) Spiel: (gegen|bei) ")
 
+    def test_grid_of_an_older_version(self):
+        from xgelo.web import render
+        html = render.prob_grid([[0.1, 0.1, 0.05, 0.05]] * 4, (3, 0))      # 4x4, X = 3 or more
+        self.assertEqual(re.findall(r"<th>([^<]*)</th>", html)[:4], ["0", "1", "2", "X"])
+        self.assertEqual(len(re.findall(r'<td class="c( hit)?"', html)), 16)
+        self.assertEqual(html.count("c hit"), 1)
+
     def test_kicktipp_csv(self):
         status, headers, body = get("/api/kicktipp.csv")
         self.assertEqual(status, 200)
         lines = body.decode().strip().splitlines()
         self.assertEqual(lines[0].split(",")[:5], ["Date", "Home", "Away", "Tip", "ExpectedPoints"])
         self.assertGreater(len(lines), 1)
-        self.assertRegex(lines[1].split(",")[3], r"^(2:1|1:2)$")
+        self.assertRegex(lines[1].split(",")[3], r"^[0-4]:[0-4]$")
+        self.assertEqual(lines[0].split(",")[-2:], ["FavouriteTip", "FavouriteExpectedPoints"])
 
     def test_xg_table_shows_luck(self):
         text = get("/tabelle?saison=2015")[2].decode()
@@ -181,7 +189,7 @@ class PagesTest(unittest.TestCase):
         self.assertEqual(len(re.findall(r'<td class="m( hit)?"', text)), 18 * 17)
         self.assertEqual(len(re.findall(r'<td class="m hit"', text)), 1)
         self.assertIn('href="/duell?heim=bayern-muenchen&amp;gast=fc-koeln"', text)   # swap home advantage
-        self.assertIn('<td class="c', text)   # the 4x4 grid of the selected pairing
+        self.assertIn('<td class="c', text)   # the 5x5 grid of the selected pairing
         default = get("/duell?heim=fc-koeln&gast=fc-koeln")[2].decode()   # invalid pair: top two clubs
         self.assertEqual(len(re.findall(r'<td class="m hit"', default)), 1)
 

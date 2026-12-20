@@ -144,12 +144,16 @@ class PredictionTest(unittest.TestCase):
 
     def test_buckets(self):
         P = [0.0] * len(model.CELLS)
-        P[5 * model.N + 0] = 0.5     # 5:0 -> X:0
-        P[1 * model.N + 4] = 0.5     # 1:4 -> 1:X
+        P[5 * model.N + 0] = 0.25    # 5:0 -> X:0
+        P[1 * model.N + 4] = 0.25    # 1:4 -> 1:X
+        P[3 * model.N + 1] = 0.5     # 3:1 -> its own field
         grid = model.bucket_grid(P)
-        self.assertEqual(grid[3][0], 0.5)
-        self.assertEqual(grid[1][3], 0.5)
-        self.assertEqual(model.bucket_of(7, 2), (3, 2))
+        self.assertEqual((len(grid), len(grid[0])), (5, 5))
+        self.assertEqual(grid[4][0], 0.25)
+        self.assertEqual(grid[1][4], 0.25)
+        self.assertEqual(grid[3][1], 0.5)
+        self.assertEqual(model.bucket_of(7, 2), (4, 2))
+        self.assertEqual(model.bucket_of(3, 3), (3, 3))
 
     def test_predict_sums_to_one(self):
         pr = model.predict(75, 1.05, 0.97, self.hist)
