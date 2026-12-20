@@ -141,6 +141,14 @@ def _update(conn, args) -> int:
     print(f"Import: {stats['inserted']} neu, {stats['updated']} geändert, {stats['unchanged']} unverändert")
     if stats["unknown_names"]:
         print("Unbekannte Vereinsnamen (Anzeige 1:1): " + ", ".join(stats["unknown_names"]))
+    if config.USE_XGTABLES:
+        # finished seasons: Understat's own xG from xgtables.io for gaps and xgscore.io values
+        from .sources import xgtables
+        for past in range(config.FIRST_SEASON, now):
+            try:
+                xgtables.fill(conn, past)
+            except Exception as exc:     # a changed file: the rest of the update still counts
+                print(f"xgtables.io: {exc}", file=sys.stderr)
     if config.USE_XGSCORE and now in seasons:
         from .sources import xgscore
         last_season_schedule(conn, now)

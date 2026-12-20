@@ -16,6 +16,7 @@ NAV = [("/", "Rangliste"), ("/spiele", "Spiele"), ("/vorschau", "Vorschau"), ("/
 BUCKETS = config.BUCKET_LABELS
 # where the xG of a game come from
 XG_SOURCES = {"understat": "Understat", "understat-archiv": "Understat (Kopie im Webarchiv)",
+              "understat-xgtables": "Understat (Archiv von xgtables.io)",
               "xgscore.io": "xgscore.io", "manuell": "von Hand eingetragen", "csv": "CSV-Import"}
 # pages that show the "data incomplete" notes to visitors; the details are on /system
 NOTICE_PAGES = ("/", "/spiele")

@@ -226,6 +226,7 @@ FBref zeigt seit Januar 2026 keine xG mehr. Für alte Saisons gibt es freie Arch
 | Understat-Vereinsstatistik (`understat_per_game.csv`) | 2014/15–2019/20 | CSV herunterladen, `import-csv` |
 | OpenLigaDB | laufende Saison: Spielplan und echte Tore, keine xG | automatisch bei jedem `update` |
 | xgscore.io | laufende Saison: xG jedes gespielten Spiels | automatisch bei jedem `update` |
+| xgtables.io (Understat-Archiv) | abgeschlossene Saisons bis 2025/26: die von Understat veröffentlichten xG jedes Spiels; füllt Lücken und stellt xgscore.io-Werte auf Understat um | automatisch bei jedem `update` |
 | kopierter Text | Spiele, die eine Seite mit xG auflistet (z. B. xgscore.io) | markieren, kopieren, `xg --text` |
 | von Hand | jedes gespielte Spiel | `python3 -m xgelo xg` |
 
@@ -434,6 +435,7 @@ Umgebungsvariablen. Für die Dienste trägt man sie in `~/.local/share/xgelo/xge
 | `XGELO_WAYBACK` | `1` | `0`: keine Understat-Kopien aus dem Webarchiv |
 | `XGELO_OPENLIGADB` | `1` | `0`: kein Spielplan von OpenLigaDB, wenn xG fehlen |
 | `XGELO_XGSCORE` | `1` | `0`: keine xG der laufenden Saison von xgscore.io |
+| `XGELO_XGTABLES` | `1` | `0`: keine Understat-xG abgeschlossener Saisons von xgtables.io |
 | `XGELO_START_TABLE` | `1` | `0`: alle Vereine starten mit 1700 statt mit Werten aus der Tabelle 2013/14 |
 | `XGELO_START_PER_GOAL` | `150` | Elo je Tor Tordifferenz pro Spiel für die Startwerte |
 | `XGELO_KICKTIPP` | `4,3,2` | Kicktipp-Punkte für exaktes Ergebnis, Tordifferenz, Tendenz (`/kicktipp`) |
