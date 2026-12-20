@@ -263,3 +263,5 @@ def _store(conn, sim: Simulation, seasons, members, transitions, hist, warnings,
                                         "support": list(hist.support), "curve": hist.outcome_curve()})
         db.set_meta(conn, "seasons", seasons)
         db.set_meta(conn, "forecast", forecast)
+        from . import kicktipp      # real-score tips for /kicktipp, from the ratings just written
+        db.set_meta(conn, "kicktipp", kicktipp.compute(conn))

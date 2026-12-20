@@ -48,7 +48,7 @@ class PagesTest(unittest.TestCase):
         paths = ["/", "/?datum=2015-03-01", "/spiele", "/spiele?saison=2014", "/spiele?saison=alle&verein=fc-koeln",
                  "/spiele?saison=kaputt", f"/spiel/{MATCH_ID}", f"/spiel/{FIXTURE_ID}", "/verein/bayern-muenchen",
                  "/verein/fc-koeln?ab=alle", "/vorschau", "/tabelle", "/tabelle?saison=2015", "/aufstieg",
-                 "/system", "/api", "/duell", "/duell?heim=fc-koeln&gast=bayern-muenchen",
+                 "/system", "/api", "/kicktipp", "/duell", "/duell?heim=fc-koeln&gast=bayern-muenchen",
                  "/duell?heim=kaputt&gast=bayern-muenchen", "/duell?heim=fc-koeln&gast=fc-koeln"]
         for p in paths:
             status, headers, body = get(p)
@@ -92,6 +92,14 @@ class PagesTest(unittest.TestCase):
     def test_pager_says_what_it_links(self):
         text = get(f"/spiel/{MATCH_ID}")[2].decode()
         self.assertRegex(text, r"(voriges|nächstes) Spiel: (gegen|bei) ")
+
+    def test_kicktipp_csv(self):
+        status, headers, body = get("/api/kicktipp.csv")
+        self.assertEqual(status, 200)
+        lines = body.decode().strip().splitlines()
+        self.assertEqual(lines[0].split(",")[:5], ["Date", "Home", "Away", "Tip", "ExpectedPoints"])
+        self.assertGreater(len(lines), 1)
+        self.assertRegex(lines[1].split(",")[3], r"^(2:1|1:2)$")
 
     def test_xg_table_shows_luck(self):
         text = get("/tabelle?saison=2015")[2].decode()

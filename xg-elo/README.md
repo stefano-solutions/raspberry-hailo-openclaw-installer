@@ -90,6 +90,7 @@ Protokoll: `data/remote-control.log`.
 | `/vorschau` | Offene Partien mit 1-X-2 und allen 16 xG-Ergebnis-Wahrscheinlichkeiten. |
 | `/duell` | **Jeder gegen jeden:** für jede Paarung der aktuellen 18 Bundesligisten das 4×4-Raster und 1-X-2 mit den Ratings von heute (`?heim=…&gast=…`), die bisherigen Duelle der beiden seit 2019/20 mit Bilanz nach xG-Ergebnis und die Matrix aller 306 Paarungen mit der Heimsieg-Wahrscheinlichkeit. |
 | `/tabelle` | Die Tabelle, wenn jedes Spiel mit seinem gerundeten xG-Ergebnis geendet hätte, daneben die echten Punkte derselben Spiele und **Glück / Pech** (echte minus xG-Punkte). |
+| `/kicktipp` | **Was tippen?** Für die nächsten drei Spieltage der Tipp (Favorit nach xG-Elo mit 2:1, auswärts 1:2), seine erwarteten Kicktipp-Punkte, die Wahrscheinlichkeit für die richtige Tendenz und die anderen Tipps. Dazu die Rückrechnung ohne Blick in die Zukunft: Ab 2019/20 bringt Favorit 2:1 1,35 Punkte je Spiel (412 je Saison), so viel wie der Tipp mit den meisten erwarteten Punkten; das wahrscheinlichste Ergebnis zu tippen nur 0,96. Die Tipps rechnet ein eigenes Histogramm der *echten* Ergebnisse (Kicktipp zählt echte Tore), aufs Torniveau der letzten 306 Spiele angehoben. CSV: `/api/kicktipp.csv`. |
 | `/aufstieg` | Welcher Aufsteiger welche Elo übernommen hat. |
 | `/system` | Betrieb (fehlende Daten mit Ursache und Befehl), Methodik, aktuelle Parameter, xG-Quellen, Ergebnis-Histogramm, HFA-Verlauf und Prognosegüte ohne Blick in die Zukunft (Trefferquote, RPS und Kalibrierung gegenüber einer Prognose ohne Elo, je Saison; das Histogramm wird dafür zu Beginn jeder Saison nur aus den Spielen davor geschätzt). |
 | `/api` | CSV-Schnittstellen im Stil der ClubElo-API (siehe unten). |
@@ -425,6 +426,7 @@ Umgebungsvariablen. Für die Dienste trägt man sie in `~/.local/share/xgelo/xge
 | `XGELO_WAYBACK` | `1` | `0`: keine Understat-Kopien aus dem Webarchiv |
 | `XGELO_OPENLIGADB` | `1` | `0`: kein Spielplan von OpenLigaDB, wenn xG fehlen |
 | `XGELO_XGSCORE` | `1` | `0`: keine xG der laufenden Saison von xgscore.io |
+| `XGELO_KICKTIPP` | `4,3,2` | Kicktipp-Punkte für exaktes Ergebnis, Tordifferenz, Tendenz (`/kicktipp`) |
 
 ## Entwicklung
 

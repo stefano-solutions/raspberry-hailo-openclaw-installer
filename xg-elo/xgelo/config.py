@@ -37,6 +37,9 @@ FIRST_SEASON = int(os.environ.get("XGELO_FIRST_SEASON", "2014"))
 UNDERSTAT_FIRST_SEASON = 2014   # nothing earlier is fetched or expected
 DISPLAY_FROM_SEASON = int(os.environ.get("XGELO_DISPLAY_FROM", "2019"))
 
+# Kicktipp rule (exact result, right goal difference, right tendency) for /kicktipp.
+KICKTIPP_POINTS = tuple(int(x) for x in os.environ.get("XGELO_KICKTIPP", "4,3,2").split(","))[:3]
+
 # Rounded xG goals above this value are folded into it for the histogram.
 GOAL_CAP = 6
 # Display buckets: 0, 1, 2 and "X" (= 3 or more).

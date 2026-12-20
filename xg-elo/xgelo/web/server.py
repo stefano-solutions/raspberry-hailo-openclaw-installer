@@ -105,6 +105,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.html(render.table_page(conn, meta, q.get("saison")))
         if path == "/aufstieg":
             return self.html(render.transitions_page(conn, meta))
+        if path == "/kicktipp":
+            return self.html(render.kicktipp_page(conn, meta))
         if path == "/system":
             return self.html(render.system_page(conn, meta))
         if path == "/api":
@@ -155,7 +157,7 @@ class Handler(BaseHTTPRequestHandler):
                                         for r in rows], ["Rank", "Club", "Country", "Level", "Elo", "From", "To"]),
                              csv_type)
         m = re.fullmatch(r"verein/([a-z0-9-]+)\.csv", rest)
-        if m or (rest and "/" not in rest and rest not in ("spiele.csv", "vorschau.csv", "Fixtures", "duelle.csv")):
+        if m or (rest and "/" not in rest and rest not in ("spiele.csv", "vorschau.csv", "Fixtures", "duelle.csv", "kicktipp.csv")):
             key = m.group(1) if m else teams.resolve(rest)[0]
             t = queries.team(conn, key)
             if t is None:
@@ -194,6 +196,15 @@ class Handler(BaseHTTPRequestHandler):
                 rows.append([r["kickoff"][:10], "GER", r["home_name"], r["away_name"], _r(r["p_home"], 4),
                              _r(r["p_draw"], 4), _r(r["p_away"], 4), *[_r(v, 4) for v in b]])
             header = ["Date", "Country", "Home", "Away", "P_Home", "P_Draw", "P_Away", *BUCKET_KEYS]
+            return self.send(200, _csv(rows, header), csv_type)
+        if rest == "kicktipp.csv":
+            advice = (db.get_meta(conn, "kicktipp") or {}).get("advice") or {}
+            rows = [[r["kickoff"][:10], r["home_name"], r["away_name"], f'{a["tip"][0]}:{a["tip"][1]}', _r(a["ev"], 3),
+                     _r(a["p_tendency"], 4), _r(a["p_home"], 4), _r(a["p_draw"], 4), _r(a["p_away"], 4),
+                     f'{a["best"][0]}:{a["best"][1]}', _r(a["best_ev"], 3)]
+                    for r in queries.fixtures(conn) for a in [advice.get(r["id"])] if a]
+            header = ["Date", "Home", "Away", "Tip", "ExpectedPoints", "P_Tendency", "P_Home", "P_Draw", "P_Away",
+                      "BestTip", "BestExpectedPoints"]
             return self.send(200, _csv(rows, header), csv_type)
         return self.send(404, b"unknown endpoint\n", "text/plain; charset=utf-8")
 

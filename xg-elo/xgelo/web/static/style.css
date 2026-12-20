@@ -418,6 +418,11 @@ nav.md-jump a.on { background: var(--accent); color: #fff; font-weight: 600; }
   header.top nav.more { -webkit-mask-image: linear-gradient(to right, #000 80%, transparent);
     mask-image: linear-gradient(to right, #000 80%, transparent); }
 }
+/* --- Kicktipp ---------------------------------------------------------------- */
+table.kicktipp b.tip { display: inline-block; min-width: 40px; padding: 2px 8px; border-radius: 6px;
+  background: var(--accent); color: var(--accent-ink); font-size: 15px; text-align: center; }
+table.kicktipp td.small, table.kicktipp small { font-size: 12px; }
+table.kicktipp td { vertical-align: middle; }
 @media print {
   header.top nav, form.inline, footer, details.table-view summary { display: none; }
   header.top { position: static; }
