@@ -1,0 +1,221 @@
+"""xG of the running season from xgscore.io, fetched automatically while Understat is down.
+
+xgscore.io has one page per Bundesliga pairing,
+    https://xgscore.io/bundesliga/<home>-<away>/xg-statistics
+titled "Bayern Munich 7 - 0 Union Berlin xG (Expected goals) Stats, Bundesliga,
+September 18, 2026" and showing "7 3.81 0 0.41" (goals and xG of both sides). The
+page always shows the latest meeting of the two, so a page counts only when its date
+is the date of our game and its score our real score (from OpenLigaDB).
+
+Polite by design: nothing is fetched while no played game lacks xG; robots.txt is
+read first and obeyed; one request every few seconds and at most MAX_PAGES per run.
+Pages are found through the links on the league pages; which page belongs to which
+pairing is learned from its title and remembered, so later runs go straight to it.
+xgscore.io computes xG with its own model, not Understat's.
+"""
+
+import html
+import re
+import time
+import urllib.robotparser
+from datetime import datetime, timedelta
+from html.parser import HTMLParser
+
+from .. import config, db, manual, teams
+from .http import BACKOFF, Client, FetchError
+
+BASE = "https://xgscore.io"
+LEAGUE_PAGES = ("/xg-statistics/bundesliga", "/bundesliga")
+SOURCE = "xgscore.io"
+MAX_PAGES = 40          # match pages per run, at most
+PAUSE = 3.0             # seconds between two requests
+CACHE = "xgscore_pages"  # meta key: {path: [home key, away key]}
+LINK = re.compile(r"""href=["'](?:https?://(?:www\.)?xgscore\.io)?(/bundesliga/[a-z0-9-]+/xg-statistics)/?["']""")
+TITLE = re.compile(r"(?P<home>.+?)\s+(?P<hg>\d+)\s*[-–:]\s*(?P<ag>\d+)\s+(?P<away>.+?)\s+xG\b.*?"
+                   r"Bundesliga,\s*(?P<date>[A-Z][a-z]+\s+\d{1,2},\s*\d{4})")
+
+
+class _Text(HTMLParser):
+    """Visible text (blocks on their own lines) and the <title> of a page."""
+    BLOCKS = {"p", "div", "li", "tr", "td", "th", "h1", "h2", "h3", "h4", "section", "article", "br", "span"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self.title = ""
+        self._skip = 0
+        self._in_title = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style", "noscript"):
+            self._skip += 1
+        elif tag == "title":
+            self._in_title = True
+        elif tag in self.BLOCKS:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style", "noscript"):
+            self._skip = max(0, self._skip - 1)
+        elif tag == "title":
+            self._in_title = False
+        elif tag in self.BLOCKS:
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        if self._in_title:
+            self.title += data
+        elif not self._skip:
+            self.parts.append(data)
+
+
+def page_text(body: bytes) -> tuple[str, str]:
+    """(title, visible text) of an HTML page."""
+    parser = _Text()
+    parser.feed(body.decode("utf-8", errors="replace"))
+    parser.close()
+    text = re.sub(r"[ \t\r\f\v]+", " ", "".join(parser.parts))
+    return html.unescape(parser.title).strip(), re.sub(r"\n\s*\n+", "\n", text).strip()
+
+
+def parse_match_page(body: bytes) -> dict | None:
+    """Teams, date, score and xG of a played game's page; None for a page without a
+    result (a game still to come) or without readable xG."""
+    title, text = page_text(body)
+    m = TITLE.search(title)
+    if not m:
+        return None
+    try:
+        day = datetime.strptime(re.sub(r"\s+", " ", m["date"]), "%B %d, %Y").date()
+    except ValueError:
+        return None
+    hg, ag = int(m["hg"]), int(m["ag"])
+    xg = re.search(rf"(?<![\d.]){hg}\s+(\d{{1,2}}\.\d{{1,2}})\s+{ag}\s+(\d{{1,2}}\.\d{{1,2}})(?![\d.])", text)
+    if not xg:
+        return None
+    return {"home": m["home"].strip(), "away": m["away"].strip(), "day": day.isoformat(),
+            "goals": (hg, ag), "xg": (float(xg[1]), float(xg[2]))}
+
+
+class _Site:
+    """Requests to xgscore.io: robots.txt first, a pause before every request, a budget."""
+
+    def __init__(self, client: Client, sleep, budget: int):
+        self.client, self.sleep, self.budget, self.asked, self.refused = client, sleep, budget, 0, 0
+        self.robots = urllib.robotparser.RobotFileParser()
+        try:
+            text = client.get(BASE + "/robots.txt", headers={"Accept": "text/plain"}, retries=2)
+            self.robots.parse(text.decode("utf-8", errors="replace").splitlines())
+        except FetchError as exc:
+            if exc.status not in (404, 410):     # no robots.txt: everything allowed
+                raise
+            self.robots.parse([])
+
+    def allowed(self, path: str) -> bool:
+        return self.robots.can_fetch(config.USER_AGENT, BASE + path)
+
+    def get(self, path: str) -> bytes | None:
+        if not self.allowed(path):
+            self.refused += 1
+            return None
+        if self.asked >= self.budget:
+            return None
+        if self.asked:
+            self.sleep(PAUSE)
+        self.asked += 1
+        return self.client.get(BASE + path, headers={"Accept": "text/html"}, retries=2)
+
+
+def _slug_words(key: str) -> set[str]:
+    display, short, aliases = teams.CLUBS.get(key, (key, "", []))
+    return {w for name in (display, key, *aliases) for w in teams.slugify(name).split("-") if len(w) > 2}
+
+
+def _likely(path: str, games) -> int:
+    """How well a page address fits the games still without xG: higher comes first."""
+    words = set(path.split("/")[2].split("-"))
+    return max((len(words & _slug_words(g["home"])) + len(words & _slug_words(g["away"])) for g in games),
+               default=0)
+
+
+def fill(conn, season: int, log=print, client: Client | None = None, sleep=None,
+         now: datetime | None = None) -> int:
+    """xG from xgscore.io for every played game of `season` without xG. Returns how many
+    games got values."""
+    games = [dict(r) for r in manual.played_without_xg(conn, now, season)]
+    if not games:
+        return 0
+    try:
+        site = _Site(client or Client(), sleep or time.sleep, MAX_PAGES)
+    except FetchError as exc:
+        log(f"xgscore.io nicht erreichbar ({exc}) – nächster Versuch beim nächsten Lauf")
+        return 0
+    cache: dict = db.get_meta(conn, CACHE, {}) or {}
+    by_pair = {tuple(v): p for p, v in cache.items()}
+    wanted = {(g["home"], g["away"]): g for g in games}
+    found: dict = {}
+
+    def read(path: str):
+        try:
+            body = site.get(path)
+        except FetchError as exc:
+            if exc.status in BACKOFF:
+                raise
+            return None
+        if body is None:
+            return None
+        page = parse_match_page(body)
+        if page:
+            pair = (teams.resolve(page["home"])[0], teams.resolve(page["away"])[0])
+            cache[path] = list(pair)
+            if pair in wanted:
+                found[pair] = page
+        return page
+
+    try:
+        for pair in list(wanted):                      # known pages first
+            if pair in by_pair:
+                read(by_pair[pair])
+        if len(found) < len(wanted):                   # then look for the others
+            links: set[str] = set()
+            for path in LEAGUE_PAGES:
+                try:
+                    body = site.get(path)
+                except FetchError:
+                    continue
+                if body:
+                    links.update(LINK.findall(body.decode("utf-8", errors="replace")))
+            todo = [g for pair, g in wanted.items() if pair not in found]
+            for path in sorted(links - set(cache), key=lambda p: (-_likely(p, todo), p)):
+                if len(found) == len(wanted) or site.asked >= site.budget:
+                    break
+                read(path)
+    except FetchError as exc:
+        log(f"xgscore.io bittet um eine Pause (HTTP {exc.status}) – der Rest folgt beim nächsten Lauf")
+    if site.refused:
+        log(f"xgscore.io: robots.txt sperrt {site.refused} der gewünschten Seiten – nicht abgerufen")
+
+    entered, notes = 0, []
+    with db.transaction(conn):
+        db.set_meta(conn, CACHE, cache)
+        for pair, page in found.items():
+            g = wanted[pair]
+            kickoff = datetime.strptime(g["kickoff"][:10], "%Y-%m-%d").date()
+            page_day = datetime.strptime(page["day"], "%Y-%m-%d").date()
+            name = f"{g['home_name']} – {g['away_name']}"
+            if abs(page_day - kickoff) > timedelta(days=1):
+                notes.append(f"{name}: Seite zeigt noch das Spiel vom {page_day:%d.%m.%Y}")
+                continue
+            real = (g["goals_home"], g["goals_away"])
+            if None not in real and tuple(real) != page["goals"]:
+                notes.append(f"{name}: Ergebnis {page['goals'][0]}:{page['goals'][1]} passt nicht zu "
+                             f"{real[0]}:{real[1]} – übersprungen")
+                continue
+            manual.set_xg(conn, g["id"], *page["xg"], source=SOURCE)
+            entered += 1
+    missing = len(wanted) - entered
+    log(f"xgscore.io: {entered} Spiel{'' if entered == 1 else 'e'} mit xG eingetragen"
+        + (f", {missing} noch ohne ({site.asked} Seiten abgerufen)" if missing else f" ({site.asked} Seiten abgerufen)"))
+    for note in notes:
+        log("  " + note)
+    return entered

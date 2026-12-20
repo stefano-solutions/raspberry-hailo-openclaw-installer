@@ -16,7 +16,7 @@ from unittest import mock
 
 from xgelo import __main__ as cli
 from xgelo import config, db, manual
-from xgelo.sources import MatchRow, openligadb, store_matches, understat, wayback
+from xgelo.sources import MatchRow, openligadb, store_matches, understat, wayback, xgscore
 from xgelo.web import queries, render
 from tests import synthetic
 from tests.test_http import direct_client
@@ -239,6 +239,121 @@ class WaybackTest(unittest.TestCase):
         self.assertEqual(sum("keine verwertbare Understat-Kopie" in line for line in log), 3)
 
 
+
+def xgscore_page(home, away, goals, xg, day):
+    """A match page as xgscore.io shows it (structure from its page titles and text)."""
+    title = (f"{home} {goals[0]} - {goals[1]} {away} xG (Expected goals) Stats, Bundesliga, {day}"
+             if goals else f"{home} vs {away} xG (Expected goals) Stats, Bundesliga, {day}")
+    score = (f"<div class=score><span>{goals[0]}</span><b>{xg[0]:.2f}</b><span>{goals[1]}</span>"
+             f"<b>{xg[1]:.2f}</b></div>" if goals else "")
+    decoy = f"{goals[0]} 9.99 {goals[1]} 9.99" if goals else ""      # script text is no page text
+    return (f"<!doctype html><html><head><title>{title}</title><script>var x = '{decoy}';</script>"
+            f"</head><body><h1>{home} vs {away}</h1>{score}<p>xG on target 1.10</p></body></html>").encode()
+
+
+class XgscoreTest(unittest.TestCase):
+    """xG of the running season from xgscore.io, against a stand-in of the site."""
+
+    def setUp(self):
+        _Free.pages, _Free.cdx, _Free.copies, _Free.hits, _Free.refused = {}, {}, {}, [], set()
+        self.conn = db.connect(":memory:")
+        db.init(self.conn)
+        games = [("oldb:1", "2026-12-12 14:30:00", "FC Bayern München", "Borussia Dortmund", 2, 1),
+                 ("oldb:2", "2026-12-13 16:30:00", "1. FC Köln", "Hamburger SV", 0, 0),
+                 ("oldb:3", "2026-12-14 18:30:00", "SC Freiburg", "VfB Stuttgart", None, None),
+                 ("oldb:4", "2099-01-01 14:30:00", "RB Leipzig", "FC Augsburg", None, None)]
+        with db.transaction(self.conn):
+            store_matches(self.conn, [MatchRow(id=i, season=2026, kickoff=k, home_name=h, away_name=a,
+                                               is_result=False, xg_home=None, xg_away=None, goals_home=gh,
+                                               goals_away=ga, source="openligadb") for i, k, h, a, gh, ga in games])
+        self.now = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+        html = lambda body: (200, "text/html", body)
+        links = ["/bundesliga/rb-leipzig-augsburg/xg-statistics", "/bundesliga/augsburg-mainz/xg-statistics",
+                 "/bundesliga/bayern-munich-borussia-dortmund/xg-statistics",
+                 "https://xgscore.io/bundesliga/koln-hamburg/xg-statistics",
+                 "/bundesliga/freiburg-stuttgart/xg-statistics/"]
+        _Free.pages.update({
+            "/robots.txt": (200, "text/plain", b"User-agent: *\nDisallow: /account/\n"),
+            "/xg-statistics/bundesliga": html(("<html><body>" + "".join(
+                f'<a href="{link}">Spiel</a>' for link in links) + "</body></html>").encode()),
+            "/bundesliga/bayern-munich-borussia-dortmund/xg-statistics": html(xgscore_page(
+                "Bayern Munich", "Borussia Dortmund", (2, 1), (2.31, 0.87), "December 12, 2026")),
+            "/bundesliga/koln-hamburg/xg-statistics": html(xgscore_page(
+                "Koln", "Hamburg", (1, 0), (1.4, 0.6), "December 13, 2026")),          # not our score
+            "/bundesliga/freiburg-stuttgart/xg-statistics": html(xgscore_page(
+                "Freiburg", "Stuttgart", (0, 2), (0.9, 1.7), "April 4, 2026")),        # last season's game
+            "/bundesliga/rb-leipzig-augsburg/xg-statistics": html(xgscore_page(
+                "Red Bull Leipzig", "Augsburg", None, None, "January 1, 2099")),
+        })
+
+    def tearDown(self):
+        self.conn.close()
+
+    def fill(self):
+        log = []
+        with mock.patch.object(xgscore, "BASE", BASE):
+            n = xgscore.fill(self.conn, 2026, log=log.append, client=quiet_client(), sleep=lambda s: None,
+                             now=self.now)
+        return n, log
+
+    def test_page_reading(self):
+        page = xgscore.parse_match_page(xgscore_page("Borussia M'gladbach", "Augsburg", (4, 0), (3.06, 1.61),
+                                                     "January 11, 2026"))
+        self.assertEqual(page, {"home": "Borussia M'gladbach", "away": "Augsburg", "day": "2026-01-11",
+                                "goals": (4, 0), "xg": (3.06, 1.61)})
+        self.assertIsNone(xgscore.parse_match_page(xgscore_page("A", "B", None, None, "May 1, 2027")))
+
+    def test_played_games_get_their_xg_and_the_pages_are_remembered(self):
+        n, log = self.fill()
+        self.assertEqual(n, 1)
+        row = self.conn.execute("SELECT xg_home, xg_away, source, is_result FROM matches WHERE id = 'oldb:1'").fetchone()
+        self.assertEqual(tuple(row), (2.31, 0.87, "xgscore.io", 1))
+        self.assertEqual(log[0], "xgscore.io: 1 Spiel mit xG eingetragen, 2 noch ohne (5 Seiten abgerufen)")   # 2 league pages, 3 games
+        self.assertIn("  1. FC Köln – Hamburger SV: Ergebnis 1:0 passt nicht zu 0:0 – übersprungen", log)
+        self.assertIn("  SC Freiburg – VfB Stuttgart: Seite zeigt noch das Spiel vom 04.04.2026", log)
+        fetched = [h for h in _Free.hits if h.startswith("/bundesliga/")]
+        self.assertNotIn("/bundesliga/rb-leipzig-augsburg/xg-statistics", fetched)   # not needed, not asked
+        self.assertNotIn("/bundesliga/augsburg-mainz/xg-statistics", fetched)
+        # next run: straight to the known pages, no league page
+        _Free.hits = []
+        n, log = self.fill()
+        self.assertEqual(n, 0)
+        self.assertEqual(sorted(h for h in _Free.hits if h != "/robots.txt"),
+                         ["/bundesliga/freiburg-stuttgart/xg-statistics", "/bundesliga/koln-hamburg/xg-statistics"])
+        _Free.hits = []
+        with mock.patch.object(xgscore, "MAX_PAGES", 1):       # the budget holds for known pages too
+            self.fill()
+        self.assertEqual(len([h for h in _Free.hits if h != "/robots.txt"]), 1)
+
+    def test_nothing_to_do_means_no_request(self):
+        with db.transaction(self.conn):
+            self.conn.execute("UPDATE matches SET is_result = 1, xg_home = 1, xg_away = 1")
+        self.assertEqual(self.fill(), (0, []))
+        self.assertEqual(_Free.hits, [])
+
+    def test_robots_txt_is_obeyed(self):
+        _Free.pages["/robots.txt"] = (200, "text/plain", b"User-agent: *\nDisallow: /bundesliga/\n")
+        n, log = self.fill()
+        self.assertEqual(n, 0)
+        self.assertFalse([h for h in _Free.hits if h.startswith("/bundesliga/")])
+        self.assertIn("xgscore.io: robots.txt sperrt", log[0])
+
+    def test_pages_per_run_are_limited(self):
+        with mock.patch.object(xgscore, "MAX_PAGES", 2):
+            n, log = self.fill()
+        self.assertEqual(len([h for h in _Free.hits if h != "/robots.txt"]), 2)
+
+    def test_site_down(self):
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            closed = f"http://127.0.0.1:{probe.getsockname()[1]}"
+        log = []
+        with mock.patch.object(xgscore, "BASE", closed):
+            n = xgscore.fill(self.conn, 2026, log=log.append, client=quiet_client(), sleep=lambda s: None,
+                             now=self.now)
+        self.assertEqual(n, 0)
+        self.assertTrue(log[0].startswith("xgscore.io nicht erreichbar"))
+
 class UpdateWithoutUnderstatTest(unittest.TestCase):
     """`xgelo update` with understat.com down: old seasons from the archive, the
     running one from an archive copy (first half) plus the OpenLigaDB fixture list."""
@@ -268,6 +383,9 @@ class UpdateWithoutUnderstatTest(unittest.TestCase):
         with mock.patch.object(understat, "BASE", BASE), \
                 mock.patch.object(wayback, "ARCHIVE", BASE), \
                 mock.patch.object(openligadb, "BASE", BASE), \
+                mock.patch.object(xgscore, "BASE", BASE), \
+                mock.patch.object(xgscore, "Client", quiet_client), \
+                mock.patch.object(xgscore, "time", mock.Mock()), \
                 mock.patch.object(understat, "Client", quiet_client), \
                 mock.patch.object(wayback, "Client", quiet_client), \
                 mock.patch.object(openligadb, "Client", quiet_client), \
@@ -295,6 +413,7 @@ class UpdateWithoutUnderstatTest(unittest.TestCase):
         self.assertIn("Webarchiv 2014/15: Understat-Kopie vom 01.07.2015, 306 Spiele, 306 mit xG", text)
         self.assertIn("Webarchiv 2016/17: Understat-Kopie vom 01.11.2016, 306 Spiele, 153 mit xG", text)
         self.assertIn("OpenLigaDB 2016/17: Spielplan mit 306 Spielen, 306 davon gespielt", text)
+        self.assertIn("xgscore.io: 0 Spiele mit xG eingetragen, 153 noch ohne", text)   # the site has none here
         self.assertEqual(self.counts(), {
             (2014, "understat-archiv", 1): 306, (2015, "understat-archiv", 1): 306,
             (2016, "openligadb", 0): 153, (2016, "understat-archiv", 1): 153})
@@ -337,7 +456,8 @@ class UpdateWithoutUnderstatTest(unittest.TestCase):
 
     def test_switches_off(self):
         with mock.patch.object(config, "USE_WAYBACK", False), \
-                mock.patch.object(config, "USE_OPENLIGADB_FIXTURES", False):
+                mock.patch.object(config, "USE_OPENLIGADB_FIXTURES", False), \
+                mock.patch.object(config, "USE_XGSCORE", False):
             code, text = self.run_cli("update")
         self.assertEqual(code, 2)
         self.assertFalse([h for h in _Free.hits if h.startswith(("/cdx", "/web", "/getmatchdata"))])

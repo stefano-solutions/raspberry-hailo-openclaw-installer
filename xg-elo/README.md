@@ -196,9 +196,8 @@ ausführen.
 
 ### Kostenlose Datenwege
 
-Eine freie, erlaubte Quelle, die xG der laufenden Saison automatisch liefert, gibt es
-seit dem Ausfall von Understat nicht. FBref zeigt seit Januar 2026 keine xG mehr. Für
-alte Saisons gibt es freie Archive, für neue Spiele bleibt das Eintragen von Hand.
+Für die laufende Saison holt `update` die xG automatisch von xgscore.io (siehe unten).
+FBref zeigt seit Januar 2026 keine xG mehr. Für alte Saisons gibt es freie Archive.
 
 | Weg | Saisons | Wie |
 |---|---|---|
@@ -206,6 +205,7 @@ alte Saisons gibt es freie Archive, für neue Spiele bleibt das Eintragen von Ha
 | xGTables-Archiv | 2017/18–2025/26 | CSV herunterladen, `import-csv` |
 | Understat-Vereinsstatistik (`understat_per_game.csv`) | 2014/15–2019/20 | CSV herunterladen, `import-csv` |
 | OpenLigaDB | laufende Saison: Spielplan und echte Tore, keine xG | automatisch bei jedem `update` |
+| xgscore.io | laufende Saison: xG jedes gespielten Spiels | automatisch bei jedem `update` |
 | kopierter Text | Spiele, die eine Seite mit xG auflistet (z. B. xgscore.io) | markieren, kopieren, `xg --text` |
 | von Hand | jedes gespielte Spiel | `python3 -m xgelo xg` |
 
@@ -238,6 +238,22 @@ alte Saisons gibt es freie Archive, für neue Spiele bleibt das Eintragen von Ha
   als „gespielt 2:1, xG fehlen noch“ und zählen erst, wenn ihre xG da sind. Die
   Vorschau zeigt nur Spiele, die noch nicht gespielt sind. Abschalten mit
   `XGELO_OPENLIGADB=0`.
+* **xgscore.io.** Die Seite hat für jede Bundesliga-Paarung eine eigene Seite
+  (`xgscore.io/bundesliga/<heim>-<gast>/xg-statistics`) mit Ergebnis, Datum und den xG
+  beider Teams. Bei jedem `update` schlägt xG-Elo dort jedes gespielte Spiel der
+  laufenden Saison nach, das noch keine xG hat. Gespeichert wird nur, wenn Datum und
+  Ergebnis der Seite zum Spiel aus OpenLigaDB passen, denn die Seite einer Paarung
+  zeigt immer das letzte Duell der beiden. Zurückhaltend: Ohne offene Spiele wird gar
+  nichts abgerufen; die robots.txt der Seite wird gelesen und befolgt; zwischen zwei
+  Abrufen liegen drei Sekunden, höchstens 40 Seiten je Lauf. Welche Seite zu welcher
+  Paarung gehört, lernt xG-Elo aus den Links der Ligaseite und merkt es sich; danach
+  geht jeder Lauf direkt zur richtigen Seite. Quelle `xgscore.io`. Die
+  Nutzungsbedingungen von xgscore.io ließen sich von hier aus nicht prüfen (die Seite
+  war in der Entwicklungsumgebung gesperrt); sie gelten trotzdem. Den Aufbau der
+  Seiten kennt der Code nur aus den Titeln und Texten, die Suchmaschinen zeigen: Ändert
+  sich die Seite, meldet `update` „0 Spiele mit xG eingetragen“. Abschalten mit
+  `XGELO_XGSCORE=0`. Die xG kommen aus dem Modell von xgscore.io, nicht aus dem von
+  Understat.
 * **Von Hand.** `python3 -m xgelo xg` fragt jedes gespielte Spiel ohne xG ab (Eingabe
   `1,8 0,6`, leer überspringt, `q` beendet). Einzeln geht es auch:
   `python3 -m xgelo xg Bayern Dortmund 1,8 0,6`. Die Werte stammen aus einer frei
@@ -380,11 +396,12 @@ Umgebungsvariablen. Für die Dienste trägt man sie in `~/.local/share/xgelo/xge
 | `XGELO_BACKUP_KEEP` | `14` | so viele Tage aufheben |
 | `XGELO_WAYBACK` | `1` | `0`: keine Understat-Kopien aus dem Webarchiv |
 | `XGELO_OPENLIGADB` | `1` | `0`: kein Spielplan von OpenLigaDB, wenn xG fehlen |
+| `XGELO_XGSCORE` | `1` | `0`: keine xG der laufenden Saison von xgscore.io |
 
 ## Entwicklung
 
 ```bash
-python3 -m unittest discover -s tests -t .     # 174 Tests, wenige Sekunden
+python3 -m unittest discover -s tests -t .     # 180 Tests, wenige Sekunden
 ```
 
 Die Tests nutzen **synthetische** Saisons (`tests/synthetic.py`). Die Vereine je Saison
@@ -405,7 +422,8 @@ sind echt, die xG-Werte zufällig. Damit sind geprüft:
 * Die kostenlosen Wege gegen einen lokalen Testserver: Kopien aus dem Webarchiv, der
   OpenLigaDB-Spielplan (Zeiten aus Berlin in UTC, gespielte Spiele ohne xG zählen nicht
   und stehen nicht in der Vorschau), das Eintragen von Hand und aus kopiertem Text
-  (Tabellen je Verein, Prozente und Summen werden nicht für Spiele gehalten). Dazu ein `update`, bei
+  (Tabellen je Verein, Prozente und Summen werden nicht für Spiele gehalten), dazu
+  xgscore.io (nur passende Seiten zählen, robots.txt, Seitenbudget, gemerkte Seiten). Dazu ein `update`, bei
   dem Understat ausfällt.
 
 Zusätzlich lief der Understat-Parser gegen echte, mitgeschnittene Understat-Antworten
@@ -427,7 +445,7 @@ xgelo/
   teams.py        einheitliche Vereinsnamen
   db.py           SQLite-Schema
   manual.py       `xg`: xG von Hand eintragen
-  sources/        Understat, Webarchiv, OpenLigaDB, CSV, HTTP-Client
+  sources/        Understat, Webarchiv, OpenLigaDB, xgscore.io, CSV, HTTP-Client
   web/            Server, Seiten, SVG-Diagramme, CSS/JS
 data/promotions.json   kuratierte Auf-/Absteiger 2015–2025
 deploy/                systemd-Units und install.sh

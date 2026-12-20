@@ -87,3 +87,4 @@ HTTP_TIMEOUT = 30
 # results from OpenLigaDB for the running season. "0" switches either off.
 USE_WAYBACK = os.environ.get("XGELO_WAYBACK", "1") != "0"
 USE_OPENLIGADB_FIXTURES = os.environ.get("XGELO_OPENLIGADB", "1") != "0"
+USE_XGSCORE = os.environ.get("XGELO_XGSCORE", "1") != "0"

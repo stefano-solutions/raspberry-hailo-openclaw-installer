@@ -119,13 +119,24 @@ def _update(conn, args) -> int:
     print(f"Import: {stats['inserted']} neu, {stats['updated']} geändert, {stats['unchanged']} unverändert")
     if stats["unknown_names"]:
         print("Unbekannte Vereinsnamen (Anzeige 1:1): " + ", ".join(stats["unknown_names"]))
+    if config.USE_XGSCORE and now in seasons:
+        from .sources import xgscore
+        try:
+            xgscore.fill(conn, now)
+        except Exception as exc:     # a site that changed: the rest of the update still counts
+            print(f"xgscore.io: {exc}", file=sys.stderr)
     _fetch_second_division(conn, print)
     engine.compute(conn)
     if failed:
+        from . import manual
         rest = [s for s in failed if not (s == now and schedule)]
-        if now in failed and schedule:
-            print(f"{_label(now)}: keine xG-Quelle erreichbar, Spielplan und echte Ergebnisse von OpenLigaDB "
-                  "geladen. Fehlende xG mit 'python3 -m xgelo xg' oder 'import-csv' nachtragen.", file=sys.stderr)
+        open_games = len(manual.played_without_xg(conn, season=now)) if now in failed and schedule else 0
+        if open_games:
+            print(f"{_label(now)}: {open_games} gespielte Spiele noch ohne xG (Spielplan und echte Ergebnisse "
+                  "von OpenLigaDB). Sie kommen mit dem nächsten Lauf oder per 'python3 -m xgelo xg'.",
+                  file=sys.stderr)
+        if not rest and not open_games:
+            return 0
         if rest:
             print("Nicht geladen: " + ", ".join(map(_label, rest))
                   + " – fehlende Saisons holt der nächste Lauf nach.", file=sys.stderr)

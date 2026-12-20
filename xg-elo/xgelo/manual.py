@@ -38,7 +38,7 @@ def parse_pair(text: str) -> tuple[float, float] | None:
 def played_without_xg(conn, now: datetime | None = None, season: int | None = None) -> list:
     now = now or datetime.now(timezone.utc)
     cutoff = (now - GAME_OVER).strftime("%Y-%m-%d %H:%M:%S")
-    sql = ("SELECT m.id, m.season, m.kickoff, m.goals_home, m.goals_away, th.name AS home_name, "
+    sql = ("SELECT m.id, m.season, m.kickoff, m.home, m.away, m.goals_home, m.goals_away, th.name AS home_name, "
            "ta.name AS away_name FROM matches m JOIN teams th ON th.key = m.home JOIN teams ta ON ta.key = m.away "
            "WHERE m.is_result = 0 AND m.kickoff < ?")
     args: list = [cutoff]
@@ -64,10 +64,10 @@ def find_match(conn, season: int, home: str, away: str):
     return row
 
 
-def set_xg(conn, match_id: str, xg_home: float, xg_away: float) -> None:
+def set_xg(conn, match_id: str, xg_home: float, xg_away: float, source: str = SOURCE) -> None:
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     conn.execute("UPDATE matches SET is_result = 1, xg_home = ?, xg_away = ?, source = ?, updated_at = ? "
-                 "WHERE id = ?", (round(xg_home, 2), round(xg_away, 2), SOURCE, now, match_id))
+                 "WHERE id = ?", (round(xg_home, 2), round(xg_away, 2), source, now, match_id))
 
 
 def describe(row) -> str:
