@@ -80,10 +80,12 @@ def line_chart(series: list[dict], *, width: int = 900, height: int = 320, x_kin
             out.append(f'<text class="band-label" x="{(sx(a) + sx(b)) / 2:.1f}" y="{height - 10}" '
                        f'text-anchor="middle">{escape(label)}</text>')
     v = lo
+    y_ticks = []
     while v <= hi + 1e-9:
         y = sy(v)
         out.append(f'<line class="grid" x1="{pad_l}" x2="{width - pad_r}" y1="{y:.1f}" y2="{y:.1f}"/>')
         out.append(f'<text class="tick" x="{pad_l - 6}" y="{y + 4:.1f}" text-anchor="end">{escape(y_format(v))}</text>')
+        y_ticks.append((y / height * 100, y_format(v)))
         v += step
     for xv, label in x_ticks or []:
         if x0 <= xv <= x1:
@@ -124,7 +126,11 @@ def line_chart(series: list[dict], *, width: int = 900, height: int = 320, x_kin
             f'<span><i class="key {s.get("cls", "s0")}"></i>{escape(s["name"])}</span>'
             for s in shown) + "</div>"
     data = json.dumps(hover, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
-    return (f'<figure class="chart-wrap">{legend}{"".join(out)}'
+    # a copy of the y scale that stays in place while a wide chart is swiped sideways (narrow screens)
+    axis = ('<div class="y-axis" aria-hidden="true">'
+            + "".join(f'<span style="top:{t:.2f}%">{escape(label)}</span>' for t, label in y_ticks) + "</div>")
+    return (f'<figure class="chart-wrap">{legend}<div class="chart-box"><div class="chart-scroll">{"".join(out)}</div>'
+            f'{axis}</div>'
             f'<script type="application/json" class="chart-data" data-for="{chart_id}">{data}</script>'
             f'<div class="tooltip" hidden></div></figure>')
 

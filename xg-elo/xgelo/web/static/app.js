@@ -126,11 +126,11 @@
       var c = svgPoint(snap, yTop, true);
       if (!c) return;
       var fr = fig.getBoundingClientRect();
-      var lx = c.x - fr.left + fig.scrollLeft, ly = c.y - fr.top;
+      var lx = c.x - fr.left, ly = c.y - fr.top;
       var w = tip.offsetWidth, h = tip.offsetHeight;
       var tx = lx + 14;
-      if (tx + w > fig.scrollLeft + fig.clientWidth - 4) tx = lx - 14 - w;
-      if (tx < fig.scrollLeft + 4) tx = fig.scrollLeft + 4;
+      if (tx + w > fig.clientWidth - 4) tx = lx - 14 - w;
+      if (tx < 4) tx = 4;
       var ty = ly - h - 10;
       if (ty < 0) ty = ly + 14;
       tip.style.left = tx + "px";
@@ -143,6 +143,44 @@
       show(p.x);
     });
     svg.addEventListener("pointerleave", hide);
+    svg.addEventListener("pointercancel", hide);      /* the finger started to scroll */
+    svg.addEventListener("pointerdown", function (e) { /* a tap shows the values there */
+      if (e.pointerType === "mouse") return;
+      var p = svgPoint(e.clientX, e.clientY, false);
+      if (p && p.x >= left - 4 && p.x <= right + 4) show(p.x);
+    });
+
+    /* wider than the screen: start at the interesting part, mark the scrollable edges;
+       the copy of the y scale (.y-axis) shows once the drawn one has scrolled away */
+    var sc = svg.parentNode, box = sc.parentNode;
+    if (sc.classList.contains("chart-scroll")) {
+      var vline = svg.querySelector(".vline"), touched = false, hint = null;
+      var edges = function () {
+        var wide = sc.scrollWidth > sc.clientWidth + 2;
+        box.classList.toggle("scrolls", wide);
+        box.classList.toggle("more-left", wide && sc.scrollLeft > 4);
+        box.classList.toggle("more-right", wide && sc.scrollLeft + sc.clientWidth < sc.scrollWidth - 4);
+        if (wide && !hint) hint = fig.appendChild(el("p", "chart-hint", "\u2190 Diagramm seitlich wischen \u2192"));
+        if (hint) hint.hidden = !wide;
+      };
+      var place = function () {          /* until the reader scrolls: the game, or the latest ratings */
+        if (touched || sc.scrollWidth <= sc.clientWidth + 2) return edges();
+        if (vline) {
+          var v = svgPoint(+vline.getAttribute("x1"), top, true), br = sc.getBoundingClientRect();
+          if (v) sc.scrollLeft += v.x - br.left - sc.clientWidth / 2;
+        } else {
+          sc.scrollLeft = sc.scrollWidth;
+        }
+        edges();
+      };
+      ["pointerdown", "wheel", "touchstart"].forEach(function (t) {
+        sc.addEventListener(t, function () { touched = true; }, { passive: true });
+      });
+      sc.addEventListener("scroll", function () { hide(); edges(); }, { passive: true });
+      window.addEventListener("resize", place);
+      window.addEventListener("load", place);
+      place();
+    }
     svg.addEventListener("focus", function () {
       if (focusIdx < 0) focusIdx = longest.pts.length - 1;
       show(longest.pts[focusIdx][0]);
