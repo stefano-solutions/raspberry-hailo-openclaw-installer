@@ -6,6 +6,7 @@ import http.server
 import io
 import json
 import os
+import socket
 import tempfile
 import threading
 import unittest
@@ -59,6 +60,7 @@ class _Free(http.server.BaseHTTPRequestHandler):
     pages: dict = {}     # path -> (status, content type, body)
     cdx: dict = {}       # archived address -> [[timestamp, original], ...]
     copies: dict = {}    # (timestamp, original) -> body
+    refused: set = set()  # archived addresses whose CDX lookup answers 403
     hits: list = []
 
     def do_GET(self):
@@ -67,7 +69,8 @@ class _Free(http.server.BaseHTTPRequestHandler):
         if parts.path == "/cdx/search/cdx":
             query = dict(urllib.parse.parse_qsl(parts.query))
             rows = self.cdx.get(query.get("url"), [])
-            answer = (200, "application/json", json.dumps([["timestamp", "original"], *rows] if rows else []).encode())
+            answer = (403 if query.get("url") in self.refused else 200, "application/json",
+                      json.dumps([["timestamp", "original"], *rows] if rows else []).encode())
         elif self.path.startswith("/web/"):
             stamp, _, original = self.path[len("/web/"):].partition("id_/")
             body = self.copies.get((stamp, original))
@@ -136,7 +139,7 @@ class OpenLigaDbTest(unittest.TestCase):
 
 class WaybackTest(unittest.TestCase):
     def setUp(self):
-        _Free.pages, _Free.cdx, _Free.copies, _Free.hits = {}, {}, {}, []
+        _Free.pages, _Free.cdx, _Free.copies, _Free.hits, _Free.refused = {}, {}, {}, [], set()
         self.season = [r for r in synthetic.all_rows(2014)]
         self.data = "https://understat.com/getLeagueData/Bundesliga/2014"
         self.page = "https://understat.com/league/Bundesliga/2014"
@@ -191,12 +194,57 @@ class WaybackTest(unittest.TestCase):
         self.assertTrue(any(line.startswith("Webarchiv 2015/16:") for line in log))
 
 
+    def test_unreachable_archive_ends_the_run_quickly(self):
+        with socket.socket() as probe:              # a port nobody listens on
+            probe.bind(("127.0.0.1", 0))
+            closed = f"http://127.0.0.1:{probe.getsockname()[1]}"
+        client, asked, log = quiet_client(), [], []
+        real_get = client.get
+        client.get = lambda url, **kw: asked.append(url) or real_get(url, **kw)
+        with mock.patch.object(wayback, "ARCHIVE", closed):
+            rows, failed = wayback.import_seasons([2014, 2015, 2016, 2017], log=log.append, client=client,
+                                                  sleep=lambda s: None)
+        self.assertEqual((rows, failed), ([], [2014, 2015, 2016, 2017]))
+        self.assertEqual(len(asked), 2)              # one lookup per season, then the run gives up
+        self.assertTrue(log[0].startswith("Webarchiv 2014/15: nicht erreichbar"))
+        self.assertIn("Webarchiv zwei Saisons in Folge nicht erreichbar", log[-1])
+
+    def test_archive_refusing_every_lookup_is_not_reachable(self):
+        _Free.refused = {self.data, self.page}
+        with self.assertRaises(wayback.FetchError) as cm:
+            self.fetch()
+        self.assertEqual(cm.exception.status, 403)
+        self.assertEqual(len([h for h in _Free.hits if h.startswith("/cdx/")]), 2)   # both addresses asked
+
+    def test_only_unreachable_seasons_in_a_row_end_the_run(self):
+        for season in (2014, 2016):
+            _Free.refused |= {f"https://understat.com/getLeagueData/Bundesliga/{season}",
+                              f"https://understat.com/league/Bundesliga/{season}"}
+        data = "https://understat.com/getLeagueData/Bundesliga/2017"
+        _Free.cdx[data] = [["20250601000000", data]]
+        _Free.copies[("20250601000000", data)] = json.dumps(
+            {"dates": understat_dates([r for r in synthetic.all_rows(2017) if r.season == 2017])}).encode()
+        with mock.patch.object(wayback, "ARCHIVE", BASE):      # 2015/16 answers, without a copy
+            rows, failed = wayback.import_seasons([2014, 2015, 2016, 2017], log=lambda line: None,
+                                                  client=quiet_client(), sleep=lambda s: None)
+        self.assertEqual((len(rows), failed), (306, [2014, 2015, 2016]))
+
+    def test_a_season_without_copies_does_not_end_the_run(self):
+        _Free.cdx["https://understat.com/getLeagueData/Bundesliga/2016"] = [["20250601000000", "x"]]
+        log = []
+        with mock.patch.object(wayback, "ARCHIVE", BASE):
+            rows, failed = wayback.import_seasons([2014, 2015, 2016], log=log.append, client=quiet_client(),
+                                                  sleep=lambda s: None)
+        self.assertEqual(failed, [2014, 2015, 2016])
+        self.assertEqual(sum("keine verwertbare Understat-Kopie" in line for line in log), 3)
+
+
 class UpdateWithoutUnderstatTest(unittest.TestCase):
     """`xgelo update` with understat.com down: old seasons from the archive, the
     running one from an archive copy (first half) plus the OpenLigaDB fixture list."""
 
     def setUp(self):
-        _Free.pages, _Free.cdx, _Free.copies, _Free.hits = {}, {}, {}, []
+        _Free.pages, _Free.cdx, _Free.copies, _Free.hits, _Free.refused = {}, {}, {}, [], set()
         self.tmp = tempfile.TemporaryDirectory()
         self.path = os.path.join(self.tmp.name, "f.sqlite")
         by_season: dict = {}

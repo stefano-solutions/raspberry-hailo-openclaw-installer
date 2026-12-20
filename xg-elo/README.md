@@ -211,11 +211,13 @@ alte Saisons gibt es freie Archive, für neue Spiele bleibt das Eintragen von Ha
 * **Webarchiv.** Liefert Understat eine Saison nicht, sucht `update` über die CDX-Schnittstelle
   von web.archive.org nach gespeicherten Kopien der Understat-Daten und der Ligaseite. Je
   Adresse nimmt es die jüngste brauchbare unter den drei neuesten Kopien, von beiden dann
-  die mit mehr gespielten Spielen. Zwischen zwei Abrufen wartet es eine Sekunde. Bittet das Archiv um eine Pause, hört der Lauf auf und versucht
-  es beim nächsten Mal wieder. Diese Spiele tragen die Quelle `understat-archiv` und
-  dieselben Kennungen wie der direkte Abruf; kommt Understat zurück, setzt es auf
-  denselben Zeilen auf. Für die laufende Saison reicht eine Kopie höchstens bis zum
-  Ausfall Anfang November 2026. Abschalten mit `XGELO_WAYBACK=0`.
+  die mit mehr gespielten Spielen. Zwischen zwei Abrufen wartet es eine Sekunde. Bittet
+  das Archiv um eine Pause oder ist es zwei Saisons in Folge nicht erreichbar, hört der
+  Lauf auf und versucht die übrigen Saisons beim nächsten Mal. Diese Spiele tragen die
+  Quelle `understat-archiv` und dieselben Kennungen wie der direkte Abruf; kommt
+  Understat zurück, setzt es auf denselben Zeilen auf. Für die laufende Saison reicht
+  eine Kopie höchstens bis zum Ausfall Anfang November 2026. Abschalten mit
+  `XGELO_WAYBACK=0`.
 * **xGTables-Archiv** ([xgtables.io/understat-data](https://www.xgtables.io/understat-data/)):
   eine kostenlose Kopie der Understat-Daten als CSV je Saison, ohne Konto. Die Fixtures-Datei
   jeder Saison herunterladen und alle auf einmal importieren:
@@ -368,7 +370,7 @@ Umgebungsvariablen. Für die Dienste trägt man sie in `~/.local/share/xgelo/xge
 ## Entwicklung
 
 ```bash
-python3 -m unittest discover -s tests -t .     # 166 Tests, wenige Sekunden
+python3 -m unittest discover -s tests -t .     # 170 Tests, wenige Sekunden
 ```
 
 Die Tests nutzen **synthetische** Saisons (`tests/synthetic.py`). Die Vereine je Saison

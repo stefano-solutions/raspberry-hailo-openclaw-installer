@@ -10,6 +10,8 @@ league page, whose older versions embed the match list (datesData). Of each, the
 newest copies are tried until one holds a match list (error pages and the "We will
 come back soon" notice do not); of the two, the copy with more played games wins.
 Rows keep Understat's ids, so the live site takes them over again once it is back.
+An archive that cannot be reached at all ends the lookup at once, and after two
+seasons in a row the run leaves the rest for the next one, as the Understat import does.
 """
 
 import json
@@ -57,10 +59,13 @@ def _played(dates: list) -> int:
 
 
 def fetch_season(season: int, client: Client, sleep=None) -> tuple[list, str]:
-    """Match list of the best archived copy of a season and the copy's timestamp."""
+    """Match list of the best archived copy of a season and the copy's timestamp.
+    FetchError when the archive is not reachable or asks for a pause, RuntimeError
+    when it answered but holds no usable copy."""
     sleep = sleep or time.sleep
     best: tuple[int, str, list] | None = None
-    asked = 0
+    asked = looked_up = 0
+    refused: FetchError | None = None
     for kind, address in (("data", f"{BASE}/getLeagueData/{LEAGUE}/{season}"),
                           ("page", f"{BASE}/league/{LEAGUE}/{season}")):
         if asked:
@@ -69,11 +74,13 @@ def fetch_season(season: int, client: Client, sleep=None) -> tuple[list, str]:
         try:
             found = captures(address, client)
         except FetchError as exc:
-            if exc.status in BACKOFF:
+            if exc.status in BACKOFF or exc.status is None:    # a pause, or no connection at all
                 raise
+            refused = exc
             continue
         except ValueError:      # not the CDX answer we know
             continue
+        looked_up += 1
         for timestamp, original in found[:TRIES]:
             sleep(1.0)
             try:
@@ -90,6 +97,8 @@ def fetch_season(season: int, client: Client, sleep=None) -> tuple[list, str]:
                 best = candidate
             break
     if best is None:
+        if refused is not None and not looked_up:
+            raise refused
         raise RuntimeError("keine verwertbare Understat-Kopie im Webarchiv")
     return best[2], best[1]
 
@@ -109,6 +118,7 @@ def import_seasons(seasons, log=print, pause: float = 2.0, client: Client | None
     sleep = sleep or time.sleep
     rows: list[MatchRow] = []
     failed: list[int] = []
+    streak = 0
     for i, season in enumerate(seasons):
         if i:
             sleep(pause)
@@ -123,11 +133,19 @@ def import_seasons(seasons, log=print, pause: float = 2.0, client: Client | None
                 failed.extend(seasons[i + 1:])
                 break
             log(f"Webarchiv {_label(season)}: nicht erreichbar ({exc})")
+            streak += 1
+            if streak >= 2 and i + 1 < len(seasons):
+                log("Webarchiv zwei Saisons in Folge nicht erreichbar – die übrigen Saisons folgen beim "
+                    "nächsten Lauf.")
+                failed.extend(seasons[i + 1:])
+                break
             continue
         except (RuntimeError, ValueError, KeyError, TypeError) as exc:
             failed.append(season)
+            streak = 0
             log(f"Webarchiv {_label(season)}: {exc}")
             continue
+        streak = 0
         done = sum(r.is_result for r in parsed)
         log(f"Webarchiv {_label(season)}: Understat-Kopie vom {_day(timestamp)}, "
             f"{len(parsed)} Spiele, {done} mit xG")
