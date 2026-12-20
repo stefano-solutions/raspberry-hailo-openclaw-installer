@@ -35,7 +35,11 @@ HFA_START = float(os.environ.get("XGELO_HFA_START", "50"))
 # burn-in so that ratings are already settled when the period of interest starts.
 FIRST_SEASON = int(os.environ.get("XGELO_FIRST_SEASON", "2014"))
 UNDERSTAT_FIRST_SEASON = 2014   # nothing earlier is fetched or expected
-DISPLAY_FROM_SEASON = int(os.environ.get("XGELO_DISPLAY_FROM", "2019"))
+DISPLAY_FROM_SEASON = int(os.environ.get("XGELO_DISPLAY_FROM", "2016"))
+# Start values of the first season from the real table of the season before
+# (data/start_tables.json, see startvalues.py); 0 = every club starts at START_ELO.
+START_FROM_TABLE = os.environ.get("XGELO_START_TABLE", "1") != "0"
+START_PER_GOAL = float(os.environ.get("XGELO_START_PER_GOAL", "150"))
 
 # Kicktipp rule (exact result, right goal difference, right tendency) for /kicktipp.
 KICKTIPP_POINTS = tuple(int(x) for x in os.environ.get("XGELO_KICKTIPP", "4,3,2").split(","))[:3]
@@ -70,6 +74,7 @@ DATA_DIR = Path(os.environ.get("XGELO_DATA_DIR", Path.home() / ".local/share/xge
 DB_PATH = Path(os.environ.get("XGELO_DB", DATA_DIR / "xgelo.sqlite"))
 PACKAGE_DATA = Path(__file__).resolve().parent.parent / "data"
 PROMOTIONS_FILE = PACKAGE_DATA / "promotions.json"
+START_TABLES_FILE = PACKAGE_DATA / "start_tables.json"
 PROMOTIONS_LOCAL_FILE = DATA_DIR / "promotions.local.json"
 BACKUP_DIR = Path(os.environ.get("XGELO_BACKUP_DIR", DATA_DIR / "backups"))
 BACKUP_KEEP = int(os.environ.get("XGELO_BACKUP_KEEP", "14"))   # daily snapshots

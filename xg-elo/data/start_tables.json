@@ -1,0 +1,161 @@
+{
+ "_info": [
+  "Abschlusstabellen der Saison vor der ersten xG-Saison (Quelle: OpenLigaDB, getbltable/bl1 und bl2).",
+  "Schlüssel = Startjahr der Saison, deren Tabelle es ist (2013 = 2013/14). Zeilen: [Platz, Verein, Tore, Gegentore, Spiele].",
+  "Daraus setzt xG-Elo die Startwerte der ersten Saison: Elo = Mittel + XGELO_START_PER_GOAL x Tordifferenz je Spiel;",
+  "Aufsteiger übernehmen wie in jeder Saison den Wert eines Absteigers (2.-Liga-Meister den des besten Absteigers)."
+ ],
+ "2013": {
+  "bl1": [
+   [
+    1,
+    "FC Bayern München",
+    94,
+    23,
+    34
+   ],
+   [
+    2,
+    "Borussia Dortmund",
+    80,
+    38,
+    34
+   ],
+   [
+    3,
+    "FC Schalke 04",
+    63,
+    43,
+    34
+   ],
+   [
+    4,
+    "Bayer 04 Leverkusen",
+    60,
+    41,
+    34
+   ],
+   [
+    5,
+    "VfL Wolfsburg",
+    63,
+    50,
+    34
+   ],
+   [
+    6,
+    "Borussia Mönchengladbach",
+    59,
+    43,
+    34
+   ],
+   [
+    7,
+    "1. FSV Mainz 05",
+    52,
+    54,
+    34
+   ],
+   [
+    8,
+    "FC Augsburg",
+    47,
+    47,
+    34
+   ],
+   [
+    9,
+    "TSG 1899 Hoffenheim",
+    72,
+    70,
+    34
+   ],
+   [
+    10,
+    "Hannover 96",
+    46,
+    59,
+    34
+   ],
+   [
+    11,
+    "Hertha BSC",
+    40,
+    48,
+    34
+   ],
+   [
+    12,
+    "SV Werder Bremen",
+    42,
+    66,
+    34
+   ],
+   [
+    13,
+    "Eintracht Frankfurt",
+    40,
+    57,
+    34
+   ],
+   [
+    14,
+    "SC Freiburg",
+    43,
+    61,
+    34
+   ],
+   [
+    15,
+    "VfB Stuttgart",
+    49,
+    62,
+    34
+   ],
+   [
+    16,
+    "Hamburger SV",
+    51,
+    75,
+    34
+   ],
+   [
+    17,
+    "1. FC Nürnberg",
+    37,
+    70,
+    34
+   ],
+   [
+    18,
+    "Eintracht Braunschweig",
+    29,
+    60,
+    34
+   ]
+  ],
+  "bl2": [
+   [
+    1,
+    "1. FC Köln",
+    53,
+    20,
+    34
+   ],
+   [
+    2,
+    "SC Paderborn 07",
+    63,
+    48,
+    34
+   ],
+   [
+    3,
+    "SpVgg Greuther Fürth",
+    64,
+    38,
+    34
+   ]
+  ]
+ }
+}

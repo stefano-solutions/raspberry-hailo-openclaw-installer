@@ -48,7 +48,7 @@ class PagesTest(unittest.TestCase):
         paths = ["/", "/?datum=2015-03-01", "/spiele", "/spiele?saison=2014", "/spiele?saison=alle&verein=fc-koeln",
                  "/spiele?saison=kaputt", f"/spiel/{MATCH_ID}", f"/spiel/{FIXTURE_ID}", "/verein/bayern-muenchen",
                  "/verein/fc-koeln?ab=alle", "/vorschau", "/tabelle", "/tabelle?saison=2015", "/aufstieg",
-                 "/system", "/api", "/kicktipp", "/duell", "/duell?heim=fc-koeln&gast=bayern-muenchen",
+                 "/system", "/api", "/kicktipp", "/fakten", "/fakten?saison=2016", "/duell", "/duell?heim=fc-koeln&gast=bayern-muenchen",
                  "/duell?heim=kaputt&gast=bayern-muenchen", "/duell?heim=fc-koeln&gast=fc-koeln"]
         for p in paths:
             status, headers, body = get(p)

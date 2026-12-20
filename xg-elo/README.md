@@ -88,9 +88,10 @@ Protokoll: `data/remote-control.log`.
 | `/spiel/<id>` | Einzelnes Spiel: xG- und echtes Ergebnis, Quelle der xG, großes Wahrscheinlichkeitsraster, die komplette Rechnung (E, ΔElo, Normierung, HFA, Tilt) und der Elo-Verlauf beider Teams in dieser Saison. |
 | `/verein/<verein>` | Elo-Graph des Vereins mit Auf- und Abstiegen, Saisonbilanz und Spielliste. |
 | `/vorschau` | Offene Partien mit 1-X-2 und allen 25 xG-Ergebnis-Wahrscheinlichkeiten. |
-| `/duell` | **Jeder gegen jeden:** für jede Paarung der aktuellen 18 Bundesligisten das 5×5-Raster und 1-X-2 mit den Ratings von heute (`?heim=…&gast=…`), die bisherigen Duelle der beiden seit 2019/20 mit Bilanz nach xG-Ergebnis und die Matrix aller 306 Paarungen mit der Heimsieg-Wahrscheinlichkeit. |
+| `/duell` | **Jeder gegen jeden:** für jede Paarung der aktuellen 18 Bundesligisten das 5×5-Raster und 1-X-2 mit den Ratings von heute (`?heim=…&gast=…`), die bisherigen Duelle der beiden seit 2016/17 mit Bilanz nach xG-Ergebnis und die Matrix aller 306 Paarungen mit der Heimsieg-Wahrscheinlichkeit. |
 | `/tabelle` | Die Tabelle, wenn jedes Spiel mit seinem gerundeten xG-Ergebnis geendet hätte, daneben die echten Punkte derselben Spiele und **Glück / Pech** (echte minus xG-Punkte). |
-| `/kicktipp` | **Was tippen?** Für die nächsten drei Spieltage der Tipp mit den meisten erwarteten Kicktipp-Punkten, die Wahrscheinlichkeit für seine Tendenz, die anderen Tipps und, wo er abweicht, der Wert von „Favorit 2:1“. Grundlage sind die eigenen **xG-Ergebnis-Wahrscheinlichkeiten** (dieselben wie im 5×5-Raster, vollständig bis 6:6, mit Tilt); jeder Tipp wird so gerechnet, als wäre das xG-Ergebnis das echte. Meist ist der Tipp 2:1 bzw. 1:2 (alle Siegtipps teilen sich die Tendenz-Punkte, ein Tor Vorsprung ist der häufigste Sieg), bei ausgeglichenen Spielen 1:1, bei klaren Favoriten 3:1. Dazu die Rückrechnung ohne Blick in die Zukunft, gewertet mit den echten Toren: Ab 2019/20 bringt der empfohlene Tipp 1,32 Punkte je Spiel, Favorit 2:1 1,35 (im Rahmen des Zufalls gleich), das wahrscheinlichste xG-Ergebnis 1,22. Die erwarteten Punkte sind auf xG gerechnet und deshalb zu hoch (rund 1,6 versprochen, 1,3 echt); für den Vergleich der Tipps taugen sie. CSV: `/api/kicktipp.csv`. |
+| `/kicktipp` | **Was tippen?** Für die nächsten drei Spieltage der Siegtipp mit den meisten erwarteten Kicktipp-Punkten, die Wahrscheinlichkeit für seine Tendenz, die anderen Tipps, wo er abweicht der Wert von „Favorit 2:1“ und, wo die xG-Rechnung ein Remis vorn sieht, dieses. Grundlage sind die eigenen **xG-Ergebnis-Wahrscheinlichkeiten** (dieselben wie im 5×5-Raster, vollständig bis 6:6, mit Tilt); jeder Tipp wird so gerechnet, als wäre das xG-Ergebnis das echte. Meist ist der Tipp 2:1 bzw. 1:2, manchmal 3:1. Remis werden nicht getippt: Gerundete xG enden 1:1 viel öfter als echte Spiele, Remis-Tipps brachten mit echten Toren nur gut halb so viele Punkte. Rückrechnung ohne Blick in die Zukunft (ab 2016/17, 3134 Spiele, gewertet mit den echten Toren): Siegtipp mit den meisten erwarteten Punkten 1,342 Punkte je Spiel, Favorit 2:1 1,337, mit Remis-Tipps 1,273, das wahrscheinlichste xG-Ergebnis 1,14. Die erwarteten Punkte sind auf xG gerechnet und deshalb zu hoch; für den Vergleich der Tipps taugen sie. CSV: `/api/kicktipp.csv`. |
+| `/fakten` | **Rekorde und Fakten** der gewerteten Saisons, alle zusammen oder je Saison: Höchststände der Vereine mit Datum und der Verlauf der vier besten (wie ClubElos „Peak moments“), Elo gewonnen und verloren, größte Überraschungen (xG-Siege mit der kleinsten Siegchance), größte Elo-Sprünge, deutlichste xG-Ergebnisse, die meisten xG eines Teams, Glück und Pech (echtes Ergebnis gegen die xG-Tendenz), Serien ohne xG-Niederlage und xG-Siegesserien, über alle Saisons dazu xG-Meister gegen echten Meister und die meisten xG-Punkte einer Saison. |
 | `/aufstieg` | Welcher Aufsteiger welche Elo übernommen hat. |
 | `/system` | Betrieb (fehlende Daten mit Ursache und Befehl), Methodik, aktuelle Parameter, xG-Quellen, Ergebnis-Histogramm, HFA-Verlauf und Prognosegüte ohne Blick in die Zukunft (Trefferquote, RPS und Kalibrierung gegenüber einer Prognose ohne Elo, je Saison; das Histogramm wird dafür zu Beginn jeder Saison nur aus den Spielen davor geschätzt). |
 | `/api` | CSV-Schnittstellen im Stil der ClubElo-API (siehe unten). |
@@ -134,11 +135,18 @@ Hier macht ClubElo keine Angaben, oder der xG-Ansatz verlangt etwas anderes:
 
 * **Ergebnis = gerundetes xG** (`floor(x + 0,5)`). Echte Tore werden nur gespeichert, um
   die reale Abschlusstabelle zu kennen. Die braucht man für die Reihenfolge beim Abstieg.
-* **Geschlossene Liga, Einschwingphase.** Understat hat Bundesliga-xG ab 2014/15. Alle
-  Teams starten dort mit 1700 Elo, HFA startet bei 50. Die Saisons 2014/15 bis 2018/19
-  dienen nur dazu, dass die Werte ab 2019/20 eingeschwungen sind. Angezeigt wird
-  standardmäßig ab 2019/20, damit das ganze Kalenderjahr 2020 enthalten ist. Die
-  Einschwingphase ist einblendbar.
+* **Geschlossene Liga, Startwerte, Einschwingphase.** Understat hat Bundesliga-xG ab 2014/15.
+  Die Startwerte kommen aus der echten Abschlusstabelle 2013/14 (`data/start_tables.json`):
+  150 Elo je Tor Tordifferenz pro Spiel, um 1700 zentriert (Bayern startet bei 2011, Absteiger
+  um 1550); die Aufsteiger Köln und Paderborn übernehmen wie jede Saison den Wert eines
+  Absteigers. Die 150 sind die Steigung der Saison-End-Elo über der echten Tordifferenz je
+  Spiel in dieser Datenbank (2019/20 bis 2024/25, r = 0,93). HFA startet bei 50.
+  Untersucht (Prognosen mit den Ratings vor jedem Spiel, RPS kleiner = besser): Mit allen
+  Vereinen bei 1700 liegt 2014/15 bei 0,191, mit den Startwerten bei 0,180 – so gut wie die
+  späteren Saisons (Mittel 0,186). Ab 2016/17 ändern die Startwerte keine Prognose mehr.
+  Die Einschwingphase ist deshalb nur noch 2014/15 und 2015/16; angezeigt und gewertet wird
+  ab 2016/17 (vorher, mit allen bei 1700: ab 2019/20). Die Einschwingphase ist einblendbar.
+  Zurück zum alten Verfahren: `XGELO_START_TABLE=0` und `XGELO_DISPLAY_FROM=2019`.
 * **Histogramm-Glättung.** Ein Jahrhundert an Spielen wie bei ClubElo gibt es hier nicht,
   nur ein paar tausend. Jede Wahrscheinlichkeit wird deshalb mit einer lokal-linearen
   Kernregression über dr geschätzt. Der Gauß-Kern hat 50 Elo Breite und wächst, bis
@@ -418,7 +426,7 @@ Umgebungsvariablen. Für die Dienste trägt man sie in `~/.local/share/xgelo/xge
 | `XGELO_DB` | `$XGELO_DATA_DIR/xgelo.sqlite` | Datenbank |
 | `XGELO_HOST` / `XGELO_PORT` | `0.0.0.0` / `8780` | Webserver |
 | `XGELO_FIRST_SEASON` | `2014` | erste geladene Saison (Startjahr); `2017`, wenn es für 2014/15–2016/17 keine Daten gibt |
-| `XGELO_DISPLAY_FROM` | `2019` | ab hier standardmäßig angezeigt |
+| `XGELO_DISPLAY_FROM` | `2016` | ab hier angezeigt und gewertet (vorher Einschwingphase) |
 | `XGELO_START_ELO` / `XGELO_HFA_START` | `1700` / `50` | Startwerte |
 | `XGELO_INHERIT_ORDER` | `best_to_best` | oder `best_to_worst` |
 | `XGELO_BACKUP_DIR` | `$XGELO_DATA_DIR/backups` | Ziel der täglichen Sicherungen |
@@ -426,6 +434,8 @@ Umgebungsvariablen. Für die Dienste trägt man sie in `~/.local/share/xgelo/xge
 | `XGELO_WAYBACK` | `1` | `0`: keine Understat-Kopien aus dem Webarchiv |
 | `XGELO_OPENLIGADB` | `1` | `0`: kein Spielplan von OpenLigaDB, wenn xG fehlen |
 | `XGELO_XGSCORE` | `1` | `0`: keine xG der laufenden Saison von xgscore.io |
+| `XGELO_START_TABLE` | `1` | `0`: alle Vereine starten mit 1700 statt mit Werten aus der Tabelle 2013/14 |
+| `XGELO_START_PER_GOAL` | `150` | Elo je Tor Tordifferenz pro Spiel für die Startwerte |
 | `XGELO_KICKTIPP` | `4,3,2` | Kicktipp-Punkte für exaktes Ergebnis, Tordifferenz, Tendenz (`/kicktipp`) |
 
 ## Entwicklung

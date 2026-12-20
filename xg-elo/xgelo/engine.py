@@ -48,25 +48,29 @@ def load_games(conn) -> list[Game]:
 
 def simulate(games: list[Game], seasons: list[int], members: dict, transitions: dict,
              hist: model.Histogram, predict: bool, names: dict | None = None,
-             refit: bool = False, predict_from: int | None = None) -> Simulation:
+             refit: bool = False, predict_from: int | None = None, start: dict | None = None,
+             start_notes: dict | None = None) -> Simulation:
     """One chronological pass. refit=True is the walk-forward mode of the forecast
     evaluation: at the start of every season the histogram is re-estimated from the
     games of this pass so far, so no forecast depends on a later result.
-    predict_from limits the forecasts of played games to that season on."""
+    predict_from limits the forecasts of played games to that season on.
+    start: Elo of clubs in the first season (others start at config.START_ELO)."""
     sim = Simulation()
     names = names or {}
     by_season = defaultdict(list)
     for g in games:
         by_season[g.season].append(g)
 
+    start_elo = start
     for idx, season in enumerate(seasons):
         start = f"{season}-07-01"
         if refit and idx > 0 and sim.samples:
             hist = model.Histogram.build(sim.samples)
         if idx == 0:
             for t in sorted(members[season]):
-                sim.elo[t], sim.tilt[t] = config.START_ELO, config.TILT_START
-                sim.history.append((t, start, sim.elo[t], sim.tilt[t], "start", None, "Startwert"))
+                sim.elo[t], sim.tilt[t] = (start_elo or {}).get(t, config.START_ELO), config.TILT_START
+                sim.history.append((t, start, sim.elo[t], sim.tilt[t], "start", None,
+                                    (start_notes or {}).get(t, "Startwert")))
         else:
             prev = seasons[idx - 1]
             for t in sorted(members[prev] - members[season]):
@@ -182,12 +186,15 @@ def compute(conn, log=print) -> dict:
             warn(f"Saison {s}/{(s + 1) % 100:02d}: {len(twice)} Paarung(en) mehrfach in der Datenbank "
                  f"(z. B. {names.get(h, h)} – {names.get(a, a)}), sie zählen mehrfach in die Wertung")
     transitions = promotions.resolve(conn, seasons, members, warn)
+    from . import startvalues
+    start, start_notes = startvalues.start_ratings(seasons[0], members[seasons[0]])
+    seed = {"start": start or None, "start_notes": start_notes}
 
     hist = model.Histogram.default()
     previous = None
     iterations = 0
     for iterations in range(1, config.FIT_MAX_ITER + 1):
-        sim = simulate(games, seasons, members, transitions, hist, predict=False, names=names)
+        sim = simulate(games, seasons, members, transitions, hist, predict=False, names=names, **seed)
         hist = model.Histogram.build(sim.samples)
         if previous is not None:
             change = max(abs(sim.elo[t] - previous.get(t, sim.elo[t])) for t in sim.elo)
@@ -201,9 +208,9 @@ def compute(conn, log=print) -> dict:
     season_of = {g.id: g.season for g in games}
     eval_from = evaluate.start_season(g.season for g in games if g.is_result)
     walk = simulate(games, seasons, members, transitions, model.Histogram.default(), predict=True,
-                    names=names, refit=True, predict_from=eval_from)
+                    names=names, refit=True, predict_from=eval_from, **seed)
 
-    sim = simulate(games, seasons, members, transitions, hist, predict=True, names=names)
+    sim = simulate(games, seasons, members, transitions, hist, predict=True, names=names, **seed)
     pairs = pairings(sim, sorted(members[seasons[-1]]), hist)
     forecast = {name: evaluate.to_json(evaluate.report(_scored_rows(s.calcs, season_of), eval_from))
                 if eval_from is not None else None for name, s in (("walk_forward", walk), ("in_sample", sim))}

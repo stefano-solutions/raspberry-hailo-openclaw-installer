@@ -7,11 +7,11 @@ from pathlib import Path
 
 from .. import __version__, config, db, promotions
 from ..model import round_half_up
-from . import charts, queries
+from . import charts, facts, queries
 
 WEEKDAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
 NAV = [("/", "Rangliste"), ("/spiele", "Spiele"), ("/vorschau", "Vorschau"), ("/duell", "Duelle"),
-       ("/tabelle", "xG-Tabelle"), ("/kicktipp", "Kicktipp"),
+       ("/tabelle", "xG-Tabelle"), ("/kicktipp", "Kicktipp"), ("/fakten", "Fakten"),
        ("/aufstieg", "Auf- & Abstieg"), ("/system", "System"), ("/api", "API")]
 BUCKETS = config.BUCKET_LABELS
 # where the xG of a game come from
@@ -615,8 +615,9 @@ def fixtures_page(conn, meta: dict) -> str:
 
 
 KICKTIPP_STRATEGIES = {
-    "expected": "Meiste erwartete Punkte (die Empfehlung)",
+    "expected": "Meiste erwartete Punkte, ohne Remis (die Empfehlung)",
     "favourite": "Favorit 2:1",
+    "with_draws": "Meiste erwartete Punkte, auch Remis",
     "likely": "Wahrscheinlichstes xG-Ergebnis",
     "home": "Immer 2:1 für die Heimmannschaft",
 }
@@ -648,6 +649,10 @@ def kicktipp_page(conn, meta: dict) -> str:
             fav = a.get("favourite") or a["tip"]
             note = (f'<br><small class="muted">Favorit {_score(fav)}: {dec(a["favourite_ev"], 2)}</small>'
                     if fav != a["tip"] else "")
+            if a.get("draw_ahead"):
+                d = a["draw_ahead"]
+                note += (f'<br><small class="muted" title="Remis-Tipps zahlen sich mit echten Toren nicht aus">'
+                         f'nach xG vorn: {d[0]}:{d[1]} ({dec(d[2], 2)})</small>')
             trs.append(
                 f'<tr><td class="when"><a href="/spiel/{h(m["id"])}">{date_de(m["kickoff"])}</a></td>'
                 f'<td>{team_link(m["home"], m["home_name"])} – {team_link(m["away"], m["away_name"])}</td>'
@@ -702,21 +707,21 @@ Punkte nach der Regel {rule[0]}/{rule[1]}/{rule[2]}.</p>
     body = f"""<section class="head"><h1>Kicktipp</h1>
 <p class="sub">Was tippen? Punkte nach der Kicktipp-Standardregel: exaktes Ergebnis {rule[0]}, richtige Tordifferenz
 {rule[1]} (nicht bei Remis), richtige Tendenz {rule[2]}. <a href="/api/kicktipp.csv">CSV</a></p></section>
-<p class="note"><b>Kurz:</b> Der Tipp ist das Ergebnis mit den meisten erwarteten Kicktipp-Punkten nach den
+<p class="note"><b>Kurz:</b> Der Tipp ist der Siegtipp mit den meisten erwarteten Kicktipp-Punkten nach den
 xG-Ergebnis-Wahrscheinlichkeiten von xG-Elo. Meist ist das 2:1 bzw. 1:2: Alle Siegtipps teilen sich die Tendenz-Punkte,
-ein Tor Vorsprung ist der häufigste Sieg und 2:1 dabei das häufigste Ergebnis. Bei ausgeglichenen Spielen wird es 1:1,
-bei klaren Favoriten 3:1. Wo es vom einfachen „Favorit 2:1“ abweicht, steht dessen Wert darunter – in der Rückrechnung
-sind beide gleich gut.</p>
+ein Tor Vorsprung ist der häufigste Sieg und 2:1 dabei das häufigste Ergebnis; manchmal 1:0, 2:0 oder 3:1. Remis werden
+nicht getippt: Gerundete xG enden viel öfter 1:1 als echte Spiele, und ein Remis-Tipp brachte mit echten Toren im Schnitt
+nur gut halb so viele Punkte wie ein Siegtipp. Sieht die xG-Rechnung ein Remis vorn, steht es klein darunter.</p>
 {"".join(parts)}
 {evidence}
 <section class="card"><h2>Wie es gerechnet wird</h2>
 <p>Grundlage sind die eigenen <b>xG-Ergebnis-Wahrscheinlichkeiten</b> von xG-Elo – dieselben wie im 5×5-Raster jedes
 Spiels, nur vollständig bis 6:6: das Histogramm der gerundeten xG-Ergebnisse über der Elo-Differenz, verschoben um den Tilt
 beider Vereine. Für jeden möglichen Tipp ergeben sich daraus die erwarteten Kicktipp-Punkte, als wäre das xG-Ergebnis das
-echte, und getippt wird der Tipp mit den meisten erwarteten Punkten. Die erwarteten Punkte eines Siegtipps sind
+echte, und getippt wird der Siegtipp mit den meisten erwarteten Punkten. Die erwarteten Punkte eines Siegtipps sind
 2 × P(Sieg) + P(gleiche Tordifferenz) + P(genau dieses Ergebnis) (bei der Regel 4/3/2); deshalb entscheidet vor allem die
-Tendenz. 1:1 wird gewählt, wenn ein Remis wahrscheinlich genug ist – gerundete xG enden etwas öfter 1:1 als echte Spiele,
-das kostet in der Rückrechnung ein wenig, im Rahmen des Zufalls.</p></section>"""
+Tendenz. Remis-Tipps bleiben außen vor: gerundete xG enden 1:1 in 16,6 % der Spiele, echte nur in 11,5 % – in der
+Rückrechnung oben hat das Mitnehmen der Remis-Tipps deutlich Punkte gekostet.</p></section>"""
     return page("Kicktipp", body, "/kicktipp", meta)
 
 
@@ -853,6 +858,123 @@ def _luck_cells(r: dict) -> str:
     if not r["games"] or r["real_games"] != r["games"]:
         return '<td class="n muted">–</td><td class="n muted">–</td>'
     return f'<td class="n">{r["real_pts"]}</td><td class="n">{delta(r["real_pts"] - r["pts"])}</td>'
+
+
+def _game_cell(m: dict) -> str:
+    real = real_score(m)
+    return (f'<a href="/spiel/{h(m["id"])}">{h(m["home_name"])} – {h(m["away_name"])}</a> '
+            f'<b>{m["xr_home"]}:{m["xr_away"]}</b>{f" <small class=muted>(echt {real})</small>" if real else ""}')
+
+
+def _rows(items, cells) -> str:
+    return "".join("<tr>" + "".join(cells(i)) + "</tr>" for i in items)
+
+
+def facts_page(conn, meta: dict, season: str | None) -> str:
+    """Records and facts of the rated seasons (all, or one), ClubElo's summary style."""
+    seasons, sel = facts.period(conn, season)
+    if not seasons:
+        return empty_page(meta)
+    rows = facts.played(conn, seasons)
+    span = season_label(sel) if sel else f"{season_label(seasons[0])} bis {season_label(seasons[-1])}"
+    opts = [("alle", f"alle gewerteten Saisons ({season_label(seasons[0] if not sel else facts._periods(conn)[0])} bis heute)")]
+    opts += [(s, season_label(s)) for s in reversed(facts._periods(conn))]
+    form = (f'<form class="inline" method="get" action="/fakten"><label>Zeitraum {select("saison", opts, sel or "alle")}</label>'
+            f'<button>Anzeigen</button></form>')
+
+    pk = facts.peaks(conn, seasons)
+    peaks = ('<div class="scroll"><table class="plain"><thead><tr><th class="n">#</th><th>Verein</th><th class="n">Höchstwert</th>'
+             '<th>erreicht am</th></tr></thead><tbody>'
+             + _rows(enumerate(pk, 1), lambda x: [f'<td class="n">{x[0]}</td>', f'<td>{team_link(x[1]["key"], x[1]["name"])}</td>',
+                                                 f'<td class="n"><b>{num(x[1]["elo"])}</b></td>', f'<td>{date_de(x[1]["date"])}</td>'])
+             + "</tbody></table></div>")
+    series = [team_series(conn, p["key"], p["name"], f"s{i}", seasons[0], seasons[-1])[0] for i, p in enumerate(pk[:4])]
+    chart = charts.line_chart(with_gaps(series), bands=charts.season_bands(seasons[0], seasons[-1]),
+                              x_ticks=charts.month_ticks(sel) if sel else None,
+                              y_format=num, y_label="Elo-Verlauf der stärksten Vereine", chart_id="facts-chart")
+
+    ch = facts.elo_change(conn, seasons)
+    def change_rows(items):
+        return _rows(items, lambda r: [f'<td>{team_link(r["key"], r["name"])}</td>', f'<td class="n">{num(r["from"])}</td>',
+                                       f'<td class="n">{num(r["to"])}</td>', f'<td class="n"><b>{delta(r["change"])}</b></td>',
+                                       f'<td class="n muted">{r["games"]}</td>'])
+    change_head = ('<thead><tr><th>Verein</th><th class="n">von</th><th class="n">bis</th><th class="n">±</th>'
+                   '<th class="n">Spiele</th></tr></thead>')
+    changes = (f'<div class="cols even"><div><h3>Gewinner</h3><div class="scroll"><table class="plain">{change_head}<tbody>'
+               f'{change_rows(ch[:6])}</tbody></table></div></div><div><h3>Verlierer</h3><div class="scroll"><table class="plain">'
+               f'{change_head}<tbody>{change_rows(list(reversed(ch[-6:])))}</tbody></table></div></div></div>')
+
+    def game_table(items, extra_head, extra) -> str:
+        return ('<div class="scroll"><table class="plain"><thead><tr><th>Datum</th><th>Spiel (xG-Ergebnis)</th>'
+                f'<th class="n">xG</th>{extra_head}</tr></thead><tbody>'
+                + _rows(items, lambda m: [f'<td class="when">{date_de(m["kickoff"])}</td>', f'<td>{_game_cell(m)}</td>',
+                                          f'<td class="n muted">{xg(m["xg_home"])}:{xg(m["xg_away"])}</td>', *extra(m)])
+                + "</tbody></table></div>")
+
+    up = game_table(facts.upsets(rows), '<th class="n" title="Siegchance des Siegers vor dem Spiel">Siegchance</th>',
+                    lambda m: [f'<td class="n"><b>{pct(m["p_win"])}</b></td>'])
+    sw = game_table(facts.biggest_swings(rows), '<th class="n">ΔElo</th>',
+                    lambda m: [f'<td class="n"><b>{dec(abs(m["delta"]), 1)}</b></td>'])
+    lop = game_table(facts.lopsided(rows), "", lambda m: [])
+    lk = game_table(facts.luck(rows), "", lambda m: [])
+    tx = ('<div class="scroll"><table class="plain"><thead><tr><th>Datum</th><th>Verein</th><th class="n">xG</th><th>Spiel</th>'
+          '</tr></thead><tbody>'
+          + _rows(facts.top_xg(rows), lambda m: [f'<td class="when">{date_de(m["kickoff"])}</td>',
+                                                 f'<td>{team_link(m["team"], m["home_name"] if m["team"] == m["home"] else m["away_name"])}</td>',
+                                                 f'<td class="n"><b>{xg(m["xg"])}</b></td>', f'<td>{_game_cell(m)}</td>'])
+          + "</tbody></table></div>")
+    st = facts.streaks(rows)
+    def streak_table(items):
+        return ('<div class="scroll"><table class="plain"><thead><tr><th>Verein</th><th class="n">Spiele</th><th>Zeitraum</th>'
+                '</tr></thead><tbody>'
+                + _rows(items, lambda r: [f'<td>{team_link(r["key"], r["name"])}</td>', f'<td class="n"><b>{r["length"]}</b></td>',
+                                          f'<td class="muted">{date_de(r["from"], False)} – {date_de(r["to"], False)}</td>'])
+                + "</tbody></table></div>")
+    streaks = (f'<div class="cols even"><div><h3>Ohne xG-Niederlage</h3>{streak_table(st["unbeaten"])}</div>'
+               f'<div><h3>xG-Siege in Folge</h3>{streak_table(st["wins"])}</div></div>')
+
+    extra = ""
+    if not sel:
+        champ = facts.champions(conn, seasons)
+        crow = []
+        for c in champ:
+            running = c["games"] < 34
+            same = c["xg"]["key"] == c["real"]["key"]
+            real_cell = (team_link(c["real"]["key"], c["real"]["name"]) if c["complete"]
+                         else '<span class="muted">unvollständig</span>')
+            real_pts = f' <small class="muted">{c["real"]["real_pts"]} Pkt</small>' if c["complete"] else ""
+            crow.append(f'<tr><td>{season_label(c["season"])}{" <small class=muted>(läuft)</small>" if running else ""}</td>'
+                        f'<td>{team_link(c["xg"]["key"], c["xg"]["name"])} <small class="muted">{c["xg"]["pts"]} Pkt</small></td>'
+                        f'<td>{real_cell}{real_pts}</td>'
+                        f'<td class="n">{"✓" if same and c["complete"] else ""}</td></tr>')
+        rec = facts.season_records(conn, seasons)
+        extra = f"""<section><h2>xG-Meister und echter Meister</h2>
+<div class="scroll"><table class="plain"><thead><tr><th>Saison</th><th>xG-Meister</th><th>echter Meister</th><th class="n">gleich</th>
+</tr></thead><tbody>{"".join(crow)}</tbody></table></div>
+<p class="legend">xG-Meister: Platz 1 der xG-Tabelle. Echter Meister: die meisten echten Punkte aus denselben Spielen
+(bei laufender Saison: der Tabellenführer).</p></section>
+<section><h2>Meiste xG-Punkte in einer Saison</h2><div class="scroll"><table class="plain"><thead><tr><th>Saison</th>
+<th>Verein</th><th class="n">S–U–N</th><th class="n">xG-Tore</th><th class="n">Pkt</th></tr></thead><tbody>
+{_rows(rec, lambda r: [f'<td>{season_label(r["season"])}</td>', f'<td>{team_link(r["key"], r["name"])}</td>',
+                       f'<td class="n">{r["w"]}–{r["d"]}–{r["l"]}</td>', f'<td class="n">{r["gf"]}:{r["ga"]}</td>',
+                       f'<td class="n"><b>{r["pts"]}</b></td>'])}</tbody></table></div></section>"""
+
+    body = f"""<section class="head"><h1>Fakten</h1>
+<p class="sub">Rekorde und Besonderheiten der gewerteten Saisons · {span} · {len(rows)} Spiele</p>{form}</section>
+<section><h2>Höchststände</h2>{peaks}
+<p class="legend">Die höchste Elo jedes Vereins nach einem Spiel im Zeitraum.</p></section>
+<section class="card"><h2>Elo-Verlauf der vier besten</h2>{chart}</section>
+<section><h2>Elo gewonnen und verloren</h2>{changes}</section>
+<section><h2>Größte Überraschungen</h2>{up}
+<p class="legend">xG-Siege der Mannschaft mit der kleinsten Siegchance vor dem Spiel.</p></section>
+<section><h2>Größte Elo-Sprünge in einem Spiel</h2>{sw}</section>
+<section><h2>Deutlichste xG-Ergebnisse</h2>{lop}</section>
+<section><h2>Die meisten xG eines Teams in einem Spiel</h2>{tx}</section>
+<section><h2>Glück und Pech</h2>{lk}
+<p class="legend">Spiele, deren echtes Ergebnis gegen die xG-Tendenz ausging – nach dem Abstand der xG sortiert.</p></section>
+<section><h2>Serien</h2>{streaks}</section>
+{extra}"""
+    return page("Fakten", body, "/fakten", meta)
 
 
 SOURCE_LABEL = {"curated": "kuratiert", "openligadb": "OpenLigaDB", "unverified": "unbestätigt"}
@@ -1068,8 +1190,12 @@ Die Plätze stammen aus der realen Abschlusstabelle; {curated_text} <a href="/au
 <table class="plain params"><tbody>
 <tr><th>xG-Quellen</th><td>{sources_text}. Bundesliga ab {season_label(config.FIRST_SEASON)}.
 Understat und xgscore.io rechnen xG mit verschiedenen Modellen; welche Quelle ein Spiel hat, steht auf seiner Seite.</td></tr>
-<tr><th>Einschwingphase</th><td>{season_label(config.FIRST_SEASON)} bis {season_label(config.DISPLAY_FROM_SEASON - 1)}:
-alle Teams starten mit {config.START_ELO:.0f}, damit die Werte ab 2020 eingeschwungen sind</td></tr>
+<tr><th>Startwerte, Einschwingphase</th><td>{season_label(config.FIRST_SEASON)} bis {season_label(config.DISPLAY_FROM_SEASON - 1)}.
+{"Die Startwerte der ersten Saison kommen aus der echten Tabelle der Saison davor: " + de(config.START_PER_GOAL)
+ + " Elo je Tor Tordifferenz pro Spiel um " + f"{config.START_ELO:.0f}" + "; Aufsteiger übernehmen den Wert eines Absteigers. "
+ + "Damit sind die Prognosen schon in der ersten Saison fast so gut wie später, und ab der dritten Saison ändern die "
+ + "Startwerte keine Prognose mehr." if config.START_FROM_TABLE else
+ f"Alle Teams starten mit {config.START_ELO:.0f}."}</td></tr>
 <tr><th>k-Faktor</th><td>{config.K_FACTOR:.0f}</td></tr>
 <tr><th>HFA</th><td>Start {config.HFA_START:.0f}, Anpassung {de(config.HFA_UPDATE_RATE)} · ΣΔElo pro Tag</td></tr>
 <tr><th>Tilt</th><td>Start {config.TILT_START:.0f}, Gewichte {de(config.TILT_KEEP)} / {de(config.TILT_LEARN)}</td></tr>

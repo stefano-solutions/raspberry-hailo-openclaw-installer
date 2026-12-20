@@ -105,6 +105,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.html(render.table_page(conn, meta, q.get("saison")))
         if path == "/aufstieg":
             return self.html(render.transitions_page(conn, meta))
+        if path == "/fakten":
+            return self.html(render.facts_page(conn, meta, q.get("saison")))
         if path == "/kicktipp":
             return self.html(render.kicktipp_page(conn, meta))
         if path == "/system":
