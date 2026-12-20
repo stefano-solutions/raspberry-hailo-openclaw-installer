@@ -121,16 +121,163 @@ def backtest(rows: list[tuple]) -> dict | None:
                         for s in sorted(games)]}
 
 
+# --- bookmaker odds ---------------------------------------------------------------
+def _poisson(lam: float, k: int) -> float:
+    return math.exp(-lam) * lam ** k / math.factorial(k)
+
+
+def _bisect(f, target: float, lo: float, hi: float) -> float:
+    for _ in range(50):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if f(mid) < target else (lo, mid)
+    return (lo + hi) / 2
+
+
+def market_distribution(p_home: float, p_draw: float, p_away: float, p_over: float | None) -> list[float]:
+    """Score probabilities (0..6) from the market: Poisson goals whose total matches
+    P(over 2.5) (2.75 goals without it) and whose home share matches P(home) - P(away);
+    then every outcome class is scaled to the market's 1X2 exactly."""
+    if p_over is not None and 0.02 < p_over < 0.98:
+        total = _bisect(lambda t: 1 - sum(_poisson(t, k) for k in range(3)), p_over, 0.2, 8.0)
+    else:
+        total = 2.75
+
+    def cells(share):
+        lh, la = total * share, total * (1 - share)
+        return [_poisson(lh, h) * _poisson(la, a) for h, a in model.CELLS]
+
+    def lead(share):
+        P = cells(share)
+        return sum(p for (h, a), p in zip(model.CELLS, P) if h > a) - sum(p for (h, a), p in zip(model.CELLS, P) if h < a)
+    P = cells(_bisect(lead, p_home - p_away, 0.02, 0.98))
+    sign = lambda h, a: (h > a) - (h < a)
+    mass = {1: 0.0, 0: 0.0, -1: 0.0}
+    for (h, a), p in zip(model.CELLS, P):
+        mass[sign(h, a)] += p
+    want = {1: p_home, 0: p_draw, -1: p_away}
+    return [p * want[sign(h, a)] / mass[sign(h, a)] if mass[sign(h, a)] else 0.0 for (h, a), p in zip(model.CELLS, P)]
+
+
+def market_advice(conn, match_id: str) -> dict | None:
+    """Tip from the stored odds reading closest to ODDS_HOURS_BEFORE kickoff."""
+    from .sources import odds
+    r = odds.reading(conn, match_id, config.ODDS_HOURS_BEFORE)
+    if r is None:
+        return None
+    a = advise(market_distribution(r["p_home"], r["p_draw"], r["p_away"], r["p_over"]))
+    return {"tip": a["tip"], "ev": a["ev"], "p_home": r["p_home"], "p_draw": r["p_draw"], "p_away": r["p_away"],
+            "p_over": r["p_over"], "taken_at": r["taken_at"], "source": r["source"]}
+
+
+# --- models side by side ------------------------------------------------------------
+STRATEGIES = ("expected", "without_draws", "favourite")
+BLEND = 0.2                    # share of xG-Elo in the blend with the early market
+
+
+def _tips(P: list[float]) -> dict:
+    ev = expected_points(P)
+    p_home, p_draw, p_away = _outcomes(P)
+    return {"expected": max(ev, key=ev.get), "without_draws": max(WIN_TIPS, key=ev.get),
+            "favourite": favourite_tip(p_home, p_away), "p": (p_home, p_draw, p_away)}
+
+
+def _result_elo_rows(conn) -> dict:
+    """The ClubElo method: the same engine with the real score as result. Pre-match
+    state of every played game: {id: (season, dr, tilt_home, tilt_away, goals)}."""
+    from dataclasses import replace
+    from . import engine, promotions, startvalues
+    goals = {r[0]: (r[1], r[2]) for r in conn.execute(
+        "SELECT id, goals_home, goals_away FROM matches WHERE goals_home IS NOT NULL")}
+    games = [replace(g, xg_home=float(goals[g.id][0]), xg_away=float(goals[g.id][1]))
+             if g.is_result and g.id in goals else g for g in engine.load_games(conn)]
+    games = [g for g in games if not g.is_result or g.id in goals]
+    seasons = sorted({g.season for g in games})
+    members = {s: set() for s in seasons}
+    for g in games:
+        members[g.season].update((g.home, g.away))
+    transitions = promotions.resolve(conn, seasons, members, lambda m: None)
+    start, notes = startvalues.start_ratings(seasons[0], members[seasons[0]])
+    hist = model.Histogram.default()
+    sim = None
+    for _ in range(4):
+        sim = engine.simulate(games, seasons, members, transitions, hist, predict=False,
+                              start=start or None, start_notes=notes)
+        hist = model.Histogram.build(sim.samples)
+    season_of = {g.id: g.season for g in games}
+    return {c["match_id"]: (season_of[c["match_id"]], c["dr"], c["tilt_home"], c["tilt_away"],
+                            (c["xr_home"], c["xr_away"])) for c in sim.calcs if "xr_home" in c}
+
+
+def compare_models(conn, rows_xg: list[tuple]) -> dict | None:
+    """xG-Elo, the ClubElo method, the market days before and at kickoff, and a blend,
+    on the same games: every game with both kinds of odds from BACKTEST_FROM on. Each
+    model tips a season knowing only the seasons before it; scored with real goals."""
+    from . import evaluate
+    odds = defaultdict(dict)
+    for mid, kind, ph, pd, pa, po in conn.execute(
+            "SELECT match_id, kind, p_home, p_draw, p_away, p_over FROM odds WHERE kind IN ('vorab', 'schluss')"):
+        odds[mid][kind] = (ph, pd, pa, po)
+    if not odds:
+        return None
+    ids = {r[0]: r for r in rows_xg}            # (id, season, dr, th, ta, xr_h, xr_a, gh, ga)
+    games = [r for r in rows_xg if r[1] >= BACKTEST_FROM and len(odds.get(r[0], {})) == 2]
+    if not games:
+        return None
+    result_elo = _result_elo_rows(conn)
+    names = ("xg", "clubelo", "market_early", "market_close", "blend")
+    pts = {n: defaultdict(float) for n in names}
+    per_season = {n: defaultdict(lambda: defaultdict(float)) for n in names}
+    quality = {n: [0.0, 0] for n in names}
+    seasons_n = defaultdict(int)
+    hist_xg, hist_ce = {}, {}
+    for season in sorted({r[1] for r in games}):
+        hist_xg[season] = model.Histogram.build([(r[2], r[5], r[6]) for r in rows_xg if r[1] < season])
+        hist_ce[season] = model.Histogram.build([(v[1], *v[4]) for v in result_elo.values() if v[0] < season])
+    for mid, season, dr, th, ta, _xh, _xa, gh, ga in games:
+        res = (gh, ga)
+        outcome = evaluate.tendency(gh, ga)
+        p_xg = distribution(hist_xg[season], dr, th, ta)
+        ce = result_elo.get(mid)
+        p_ce = distribution(hist_ce[season], ce[1], ce[2], ce[3]) if ce else p_xg
+        p_early = market_distribution(*odds[mid]["vorab"])
+        p_close = market_distribution(*odds[mid]["schluss"])
+        p_blend = [(1 - BLEND) * a + BLEND * b for a, b in zip(p_early, p_xg)]
+        seasons_n[season] += 1
+        for n, P in (("xg", p_xg), ("clubelo", p_ce), ("market_early", p_early), ("market_close", p_close),
+                     ("blend", p_blend)):
+            t = _tips(P)
+            for s in STRATEGIES:
+                v = points(t[s], res)
+                pts[n][s] += v
+                per_season[n][s][season] += v
+            quality[n][0] += evaluate.rps(t["p"], outcome)
+            quality[n][1] += max(range(3), key=t["p"].__getitem__) == outcome
+    total = sum(seasons_n.values())
+    return {"games": total, "seasons": sorted(seasons_n), "blend": BLEND,
+            "models": {n: {"rps": quality[n][0] / total, "hit": quality[n][1] / total,
+                           "points": {s: pts[n][s] / total for s in STRATEGIES},
+                           "per_season": {s: {str(k): v / seasons_n[k] for k, v in per_season[n][s].items()}
+                                          for s in STRATEGIES}} for n in names}}
+
+
 def compute(conn, hist: model.Histogram) -> dict:
-    """Advice for every open game (with the histogram of the ratings just computed)
-    and the backtest; stored by engine.compute."""
+    """Advice for every open game (with the histogram of the ratings just computed),
+    the backtest and the comparison of the models; stored by engine.compute."""
     advice = {}
     for mid, dr, th, ta in conn.execute(
             "SELECT m.id, c.dr, c.tilt_home, c.tilt_away FROM matches m JOIN match_calc c ON c.match_id = m.id "
             "WHERE m.is_result = 0 AND m.goals_home IS NULL AND c.dr IS NOT NULL"):
         advice[mid] = advise(distribution(hist, dr, th, ta))
-    rows = [tuple(r) for r in conn.execute(
-        "SELECT m.season, c.dr, c.tilt_home, c.tilt_away, c.xr_home, c.xr_away, m.goals_home, m.goals_away "
+        market = market_advice(conn, mid)
+        if market:
+            advice[mid]["market"] = market
+    full = [tuple(r) for r in conn.execute(
+        "SELECT m.id, m.season, c.dr, c.tilt_home, c.tilt_away, c.xr_home, c.xr_away, m.goals_home, m.goals_away "
         "FROM matches m JOIN match_calc c ON c.match_id = m.id WHERE m.is_result = 1 AND m.goals_home IS NOT NULL "
         "AND m.goals_away IS NOT NULL AND c.dr IS NOT NULL ORDER BY m.kickoff, m.id")]
-    return {"advice": advice, "backtest": backtest(rows), "rule": list(rule()), "basis": "xg"}
+    rows = [r[1:] for r in full]
+    try:
+        models = compare_models(conn, full)
+    except Exception as exc:   # the comparison is an extra: the advice still counts, the error shows
+        models = {"error": f"{type(exc).__name__}: {exc}"}
+    return {"advice": advice, "backtest": backtest(rows), "models": models, "rule": list(rule()), "basis": "xg"}

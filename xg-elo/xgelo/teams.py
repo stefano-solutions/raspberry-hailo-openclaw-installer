@@ -14,7 +14,7 @@ CLUBS = {
     "borussia-moenchengladbach": ("Borussia Mönchengladbach", "BMG", [
         "Borussia M.Gladbach", "Bor. Mönchengladbach", "Mönchengladbach", "Gladbach", "M'gladbach"]),
     "vfl-wolfsburg": ("VfL Wolfsburg", "WOB", ["Wolfsburg"]),
-    "eintracht-frankfurt": ("Eintracht Frankfurt", "SGE", ["Frankfurt", "Eintracht"]),   # xgscore.io's short name
+    "eintracht-frankfurt": ("Eintracht Frankfurt", "SGE", ["Frankfurt", "Eintracht", "Ein Frankfurt"]),   # xgscore.io's short name
     "hertha-bsc": ("Hertha BSC", "BSC", ["Hertha Berlin", "Hertha"]),
     "werder-bremen": ("SV Werder Bremen", "SVW", ["Werder Bremen", "Bremen", "Werder"]),
     "schalke-04": ("FC Schalke 04", "S04", ["Schalke 04", "Schalke"]),

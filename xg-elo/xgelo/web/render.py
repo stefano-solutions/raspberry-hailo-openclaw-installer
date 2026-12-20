@@ -641,6 +641,64 @@ def _score(t) -> str:
     return f"{t[0]}:{t[1]}"
 
 
+MODEL_LABELS = {
+    "xg": "xG-Elo (diese Seite)",
+    "clubelo": "ClubElo-Methode (echte Tore)",
+    "market_early": "Buchmacher, 1–3 Tage vorher",
+    "market_close": "Buchmacher, Schlussquote",
+    "blend": "Mischung: Buchmacher vorher + xG-Elo",
+}
+STRATEGY_LABELS = {"expected": "meiste erw. Punkte", "without_draws": "ohne Remis", "favourite": "Favorit 2:1"}
+
+
+def _market_cell(m: dict | None) -> str:
+    if not m:
+        return '<span class="muted">–</span>'
+    when = date_de(m["taken_at"][:10], False)[:6] + " " + m["taken_at"][11:16]
+    return (f'<b>{_score(m["tip"])}</b><br><small class="muted" title="Quelle {h(m["source"])}, Stand {h(m["taken_at"])} UTC">'
+            f'{dec(m["ev"], 2)} · {when}</small>')
+
+
+def _models_section(models: dict | None) -> str:
+    """xG-Elo, the ClubElo method, the bookmakers and a blend on the same games."""
+    if not models:
+        return ""
+    if "error" in models:
+        return f'<section class="card"><h2>Modelle im Vergleich</h2><p class="muted">Nicht berechnet: {h(models["error"])}</p></section>'
+    ms = models["models"]
+    rows = []
+    for key, label in MODEL_LABELS.items():
+        m = ms.get(key)
+        if not m:
+            continue
+        best = max(m["points"].values())
+        cells = "".join(f'<td class="n">{"<b>" if v == best else ""}{num(v * 306)}{"</b>" if v == best else ""}</td>'
+                        for v in (m["points"][s] for s in STRATEGY_LABELS))
+        rows.append(f'<tr><td>{label}</td><td class="n">{dec(m["rps"], 4)}</td><td class="n">{pct(m["hit"])}</td>{cells}</tr>')
+    seasons = models["seasons"]
+    season_rows = []
+    for s in seasons:
+        season_rows.append(f'<tr><td>{season_label(s)}</td>' + "".join(
+            f'<td class="n">{num(ms[k]["per_season"][st].get(str(s), 0) * 306)}</td>'
+            for k in MODEL_LABELS if k in ms for st in ("expected", "without_draws")) + "</tr>")
+    short = {"xg": "xG-Elo", "clubelo": "ClubElo-Methode", "market_early": "Markt vorher",
+             "market_close": "Markt Schluss", "blend": "Mischung"}
+    head2 = "".join(f'<th class="n" colspan="2">{short[k]}</th>' for k in MODEL_LABELS if k in ms)
+    sub2 = "".join('<th class="n">erw.</th><th class="n">o. Remis</th>' for k in MODEL_LABELS if k in ms)
+    return f"""<section class="card"><h2>Modelle im Vergleich</h2>
+<p class="legend">{models["games"]} Spiele {season_label(seasons[0])} bis {season_label(seasons[-1])} mit Wettquoten, für alle Modelle
+dieselben. Jedes Modell tippt eine Saison nur mit dem Wissen der Saisons davor; gewertet mit den echten Toren. Punkte je
+Saison (306 Spiele), RPS = Güte der 1-X-2-Vorhersage (kleiner ist besser).</p>
+<div class="scroll"><table class="plain"><thead><tr><th>Modell</th><th class="n">RPS</th><th class="n">Tendenz</th>
+{"".join(f'<th class="n">{v}</th>' for v in STRATEGY_LABELS.values())}</tr></thead><tbody>{"".join(rows)}</tbody></table></div>
+<p class="legend">Die Schlussquoten kennen Aufstellungen und die letzten Nachrichten und sagen den Ausgang am besten voraus;
+1–3 Tage vorher ist der Vorsprung kleiner. Bei Kicktipp liegen die Modelle nah beieinander – entscheidend ist, keine
+Remis zu tippen. Die Mischung nimmt {round(models["blend"] * 100)} % xG-Elo zu den Quoten vorher hinzu.</p>
+<details class="table-view"><summary>Je Saison</summary><div class="scroll"><table class="plain">
+<thead><tr><th>Saison</th>{head2}</tr><tr><th></th>{sub2}</tr></thead><tbody>{"".join(season_rows)}</tbody></table></div></details>
+</section>"""
+
+
 def kicktipp_page(conn, meta: dict) -> str:
     """What to tip: the favourite's 2:1 with its expected points, the alternatives,
     and how every strategy would have done (walk-forward backtest)."""
@@ -673,6 +731,7 @@ def kicktipp_page(conn, meta: dict) -> str:
                 f'<td class="n"><b class="tip">{_score(a["tip"])}</b></td>'
                 f'<td class="n">{dec(a["ev"], 2)}{note}</td>'
                 f'<td class="n">{pct(a["p_tendency"])}</td><td class="n muted">{pct(a["p_draw"])}</td>'
+                f'<td class="n">{_market_cell(a.get("market"))}</td>'
                 f'<td class="muted small">{alt}</td></tr>')
         title = f"{md}. Spieltag" if md else "Offene Spiele"
         parts.append(f'<h2>{title}</h2><div class="scroll"><table class="plain kicktipp"><thead><tr>'
@@ -681,6 +740,8 @@ def kicktipp_page(conn, meta: dict) -> str:
                      '(mit echten Toren kommt weniger heraus, siehe unten)">erw. Pkt (xG)</th>'
                      '<th class="n" title="Wahrscheinlichkeit, dass die Tendenz des Tipps stimmt (mindestens die Tendenz-Punkte)">'
                      'Tendenz</th><th class="n" title="Wahrscheinlichkeit für ein Remis">Remis</th>'
+                     '<th class="n" title="Tipp mit den meisten erwarteten Punkten nach den Wettquoten (Stand etwa '
+                     f'{config.ODDS_HOURS_BEFORE:.0f} Stunden vor Anpfiff, sonst der letzte)">Markt</th>'
                      '<th>andere Tipps (erw. Pkt)</th></tr></thead><tbody>' + "".join(trs) + "</tbody></table></div>")
     if not parts:
         parts.append('<p class="empty">Keine offenen Partien mit Tipp – das nächste Update rechnet sie.</p>')
@@ -728,6 +789,15 @@ Spielen 1:1, bei klaren Favoriten 3:1. Ist der Tipp ein Remis, steht der beste S
 viel öfter 1:1 als echte Spiele, und in der Rückrechnung unten brachten Siegtipps statt Remis mehr Punkte.</p>
 {"".join(parts)}
 {evidence}
+{_models_section(data.get("models"))}
+<section class="card"><h2>Woher die Quoten kommen</h2>
+<p>Bei jeder Aktualisierung (07:20 und 23:40) liest xG-Elo die Quoten der kommenden Spiele und speichert jeden Stand mit
+Zeitpunkt; für den Markt-Tipp gilt der Stand, der etwa {config.ODDS_HOURS_BEFORE:.0f} Stunden vor dem Anpfiff liegt (fehlt er,
+der letzte). Quellen: <b>football-data.co.uk</b> (ohne Anmeldung; die Datei der kommenden Runde mit dem Schnitt mehrerer
+Anbieter, dazu je Saison Vorab- und Schlussquoten für die Rückrechnung) und, mit einem kostenlosen Schlüssel in
+<code>XGELO_ODDS_API_KEY</code>, <b>The Odds API</b> (Quoten mehrere Tage im Voraus, zwei Credits je Abruf). Die Quoten werden
+ohne Buchmacher-Marge in Wahrscheinlichkeiten umgerechnet; die Wahrscheinlichkeit jedes Ergebnisses folgt aus 1-X-2 und
+über/unter 2,5 Tore (Poisson-Torzahl, auf die 1-X-2-Werte des Markts skaliert).</p></section>
 <section class="card"><h2>Wie es gerechnet wird</h2>
 <p>Grundlage sind die eigenen <b>xG-Ergebnis-Wahrscheinlichkeiten</b> von xG-Elo – dieselben wie im 5×5-Raster jedes
 Spiels, nur vollständig bis 6:6: das Histogramm der gerundeten xG-Ergebnisse über der Elo-Differenz, verschoben um den Tilt

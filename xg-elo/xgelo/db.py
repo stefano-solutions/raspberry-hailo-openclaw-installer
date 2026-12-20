@@ -114,6 +114,22 @@ CREATE TABLE IF NOT EXISTS hfa_history (
 
 -- Every ordered pairing of the current season's clubs with today's ratings
 -- ("jeder gegen jeden"); same forecast as for a scheduled game.
+CREATE TABLE IF NOT EXISTS odds (           -- bookmaker odds as probabilities (margin removed)
+    match_id    TEXT NOT NULL,
+    kind        TEXT NOT NULL,              -- 'vorab' (days before), 'schluss' (closing), 'stand' (snapshot)
+    source      TEXT NOT NULL,              -- football-data, the-odds-api
+    taken_at    TEXT NOT NULL,              -- UTC; for history files the kickoff
+    p_home      REAL NOT NULL,
+    p_draw      REAL NOT NULL,
+    p_away      REAL NOT NULL,
+    p_over      REAL,                       -- over 2.5 goals
+    margin      REAL,
+    bookmakers  INTEGER,
+    raw         TEXT,                       -- the decimal odds used (JSON)
+    PRIMARY KEY (match_id, kind, source, taken_at)
+);
+CREATE INDEX IF NOT EXISTS idx_odds_match ON odds(match_id, taken_at);
+
 CREATE TABLE IF NOT EXISTS pairings (
     home        TEXT NOT NULL REFERENCES teams(key),
     away        TEXT NOT NULL REFERENCES teams(key),

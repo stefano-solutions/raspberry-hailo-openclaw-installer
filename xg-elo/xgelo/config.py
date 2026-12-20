@@ -98,3 +98,7 @@ USE_WAYBACK = os.environ.get("XGELO_WAYBACK", "1") != "0"
 USE_OPENLIGADB_FIXTURES = os.environ.get("XGELO_OPENLIGADB", "1") != "0"
 USE_XGSCORE = os.environ.get("XGELO_XGSCORE", "1") != "0"
 USE_XGTABLES = os.environ.get("XGELO_XGTABLES", "1") != "0"
+# bookmaker odds for /kicktipp (sources/odds.py); a free key of the-odds-api.com adds a second source
+USE_ODDS = os.environ.get("XGELO_ODDS", "1") != "0"
+ODDS_API_KEY = os.environ.get("XGELO_ODDS_API_KEY", "").strip()
+ODDS_HOURS_BEFORE = float(os.environ.get("XGELO_ODDS_HOURS_BEFORE", "72"))   # the reading used for the tip

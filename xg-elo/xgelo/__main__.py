@@ -157,6 +157,11 @@ def _update(conn, args) -> int:
         except Exception as exc:     # a site that changed: the rest of the update still counts
             print(f"xgscore.io: {exc}", file=sys.stderr)
     _fetch_second_division(conn, print)
+    from .sources import odds
+    try:
+        odds.update(conn, now)
+    except Exception as exc:         # odds are an extra: the update still counts
+        print(f"Quoten: {exc}", file=sys.stderr)
     engine.compute(conn)
     if failed:
         from . import manual
