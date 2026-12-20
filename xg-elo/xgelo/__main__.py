@@ -300,7 +300,11 @@ def cmd_xg(args) -> int:
     season = args.season or current_season()
     with closing(db.connect(args.db)) as conn:
         db.init(conn)
-        if args.values:
+        if args.text:
+            if args.values:
+                raise RuntimeError("Entweder --text oder HEIM GAST XG_HEIM XG_GAST, nicht beides")
+            entered = _xg_from_text(conn, args, season)
+        elif args.values:
             if len(args.values) != 4:
                 raise RuntimeError("Erwartet: HEIM GAST XG_HEIM XG_GAST, z. B. xg Bayern Dortmund 1,8 0,6")
             home, away, xg_home, xg_away = args.values
@@ -332,6 +336,40 @@ def cmd_xg(args) -> int:
         if entered and not args.no_compute:
             engine.compute(conn)
     return 0
+
+
+def _xg_from_text(conn, args, season: int) -> int:
+    """xG for every game in copied text (a results list from any site), after a preview."""
+    from . import manual
+    if args.text == "-":
+        text = sys.stdin.read()
+    else:
+        try:
+            with open(args.text, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        except OSError as exc:
+            raise RuntimeError(f"Textdatei nicht lesbar: {args.text} ({exc.strerror or exc})") from exc
+    todo, notes = manual.plan_from_text(conn, text, season)
+    for note in notes:
+        print(note, file=sys.stderr)
+    if not todo:
+        print("Keine neuen xG-Werte für gespielte Spiele im Text gefunden.")
+        return 0
+    for row, xh, xa in todo:
+        print(f"{manual.describe(row)}  xG {xh:.2f}:{xa:.2f}")
+    count = f"{len(todo)} Spiel{'' if len(todo) == 1 else 'e'}"
+    if not args.yes:
+        if args.text == "-" or not sys.stdin.isatty():
+            print(f"Nichts gespeichert – {count} gefunden. Prüfen und mit --yes übernehmen.")
+            return 0
+        if input(f"{count} übernehmen? [j/N] ").strip().lower() not in ("j", "ja", "y", "yes"):
+            print("Nichts gespeichert.")
+            return 0
+    with db.transaction(conn):
+        for row, xh, xa in todo:
+            manual.set_xg(conn, row["id"], xh, xa)
+    print(f"{count} eingetragen.")
+    return len(todo)
 
 
 def cmd_teams(args) -> int:
@@ -384,6 +422,8 @@ def main(argv=None) -> int:
     x.add_argument("--season", type=int, help="Startjahr, Standard: aktuelle Saison")
     x.add_argument("--all-seasons", action="store_true", help="auch ältere Saisons abfragen")
     x.add_argument("--list", action="store_true", help="nur auflisten, nichts abfragen")
+    x.add_argument("--text", metavar="DATEI", help="xG aus kopiertem Text einer Ergebnisliste lesen ('-' = Eingabe)")
+    x.add_argument("--yes", action="store_true", help="bei --text ohne Rückfrage übernehmen")
     x.add_argument("--no-compute", action="store_true")
     x.set_defaults(fn=cmd_xg)
     sub.add_parser("compute", help="Ratings neu berechnen").set_defaults(fn=cmd_compute)

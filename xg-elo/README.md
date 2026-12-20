@@ -206,6 +206,7 @@ alte Saisons gibt es freie Archive, für neue Spiele bleibt das Eintragen von Ha
 | xGTables-Archiv | 2017/18–2025/26 | CSV herunterladen, `import-csv` |
 | Understat-Vereinsstatistik (`understat_per_game.csv`) | 2014/15–2019/20 | CSV herunterladen, `import-csv` |
 | OpenLigaDB | laufende Saison: Spielplan und echte Tore, keine xG | automatisch bei jedem `update` |
+| kopierter Text | Spiele, die eine Seite mit xG auflistet (z. B. xgscore.io) | markieren, kopieren, `xg --text` |
 | von Hand | jedes gespielte Spiel | `python3 -m xgelo xg` |
 
 * **Webarchiv.** Liefert Understat eine Saison nicht, sucht `update` über die CDX-Schnittstelle
@@ -242,6 +243,18 @@ alte Saisons gibt es freie Archive, für neue Spiele bleibt das Eintragen von Ha
   `python3 -m xgelo xg Bayern Dortmund 1,8 0,6`. Die Werte stammen aus einer frei
   zugänglichen Seite, die xG je Spiel zeigt. Die Quelle heißt dann `manuell`; ein
   späterer Import mit xG ersetzt sie.
+* **Kopierter Text.** Schneller als Spiel für Spiel: Auf einer Seite mit Ergebnissen und
+  xG (etwa xgscore.io) die Spielliste im Browser markieren, kopieren, in eine Textdatei
+  einfügen und `python3 -m xgelo xg --text liste.txt` aufrufen. Gelesen werden
+  Vereinsnamen und Zahlen mit Nachkommastellen in der Form „Heim 1,85 0,92 Gast“ oder
+  „Heim Gast 1,85 0,92“; ganze Zahlen (Tore, Minuten), Prozente und Werte über 8
+  zählen nicht, Tabellen mit Werten je Verein werden erkannt und übergangen. Es folgt
+  eine Vorschau, gespeichert wird erst nach „j“ (oder mit `--yes`). Eingetragen wird nur
+  bei gespielten Spielen der Saison ohne xG oder mit früher von Hand eingetragenen
+  Werten; Spiele mit xG aus einer anderen Quelle bleiben, wie sie sind. Ohne Datei:
+  `python3 -m xgelo xg --text - --yes`, Text einfügen, Strg+D. Das ist Abschreiben
+  per Zwischenablage, kein automatischer Abruf: Die Seite liest der Mensch im Browser.
+  Ihre xG kommen aus einem anderen Modell als Understats (siehe unten).
 
 Nicht eingebaut, obwohl dort xG stehen: FotMob (signierte Schnittstelle, dazu die
 ausdrückliche Bitte, sie nicht automatisch abzurufen), Sofascore (Schutz gegen
@@ -306,6 +319,7 @@ python3 -m xgelo import-csv DATEI_ODER_LINK … [--map FELD=SPALTE,…] [--sourc
 python3 -m xgelo xg [--list] [--season 2026 | --all-seasons]
                                              xG gespielter Spiele von Hand eintragen
 python3 -m xgelo xg HEIM GAST XG_HEIM XG_GAST  ein Spiel direkt, z. B. xg Bayern Dortmund 1,8 0,6
+python3 -m xgelo xg --text DATEI [--yes]       xG aus kopierter Ergebnisliste, mit Vorschau
 python3 -m xgelo compute                     nur neu rechnen
 python3 -m xgelo probe [--season 2025]       Understat testen, ohne zu speichern
 python3 -m xgelo status                      Überblick, Aktualität, Prognosegüte und Top 10
@@ -370,7 +384,7 @@ Umgebungsvariablen. Für die Dienste trägt man sie in `~/.local/share/xgelo/xge
 ## Entwicklung
 
 ```bash
-python3 -m unittest discover -s tests -t .     # 170 Tests, wenige Sekunden
+python3 -m unittest discover -s tests -t .     # 174 Tests, wenige Sekunden
 ```
 
 Die Tests nutzen **synthetische** Saisons (`tests/synthetic.py`). Die Vereine je Saison
@@ -390,7 +404,8 @@ sind echt, die xG-Werte zufällig. Damit sind geprüft:
   die Bundesliga, Links, und dass ein Spiel aus zwei Quellen nur einmal zählt.
 * Die kostenlosen Wege gegen einen lokalen Testserver: Kopien aus dem Webarchiv, der
   OpenLigaDB-Spielplan (Zeiten aus Berlin in UTC, gespielte Spiele ohne xG zählen nicht
-  und stehen nicht in der Vorschau) und das Eintragen von Hand. Dazu ein `update`, bei
+  und stehen nicht in der Vorschau), das Eintragen von Hand und aus kopiertem Text
+  (Tabellen je Verein, Prozente und Summen werden nicht für Spiele gehalten). Dazu ein `update`, bei
   dem Understat ausfällt.
 
 Zusätzlich lief der Understat-Parser gegen echte, mitgeschnittene Understat-Antworten

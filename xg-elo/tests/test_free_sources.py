@@ -367,6 +367,49 @@ class ManualTest(unittest.TestCase):
         for text in ("", "1,8", "1,8,0,6", "a b", "-1 2", "16 0", "1 2 3"):
             self.assertIsNone(manual.parse_pair(text), text)
 
+    def test_games_in_copied_text(self):
+        text = ("Sa 12.12. 15:30  FC Bayern München 2 2,31 - 0,87 1 Borussia Dortmund\n"
+                "RB Leipzig\n1.45\n0.98\nVfB Stuttgart\n"
+                "Union Berlin  Werder Bremen  1.12  1.60  Ballbesitz 54 %\n"
+                "Mainz 05 12.3 4.4 SC Freiburg\n")                      # season sums, not a game
+        self.assertEqual(manual.games_in_text(text), [
+            ("bayern-muenchen", "borussia-dortmund", 2.31, 0.87), ("rb-leipzig", "vfb-stuttgart", 1.45, 0.98),
+            ("union-berlin", "werder-bremen", 1.12, 1.6)])
+
+    def test_team_tables_are_no_games(self):
+        for text in ("1 Bayern 2.10 0.90\n2 Dortmund 1.95 1.20\n3 Leipzig 1.80 1.10\n",
+                     "Union Berlin\n1 Bayern 2.10 0.90\n2 Dortmund 1.95 1.20\n",   # a club just before it
+                     "Bayern 2.1 Dortmund 1.9 Leipzig 1.8 Stuttgart 1.7\n",
+                     "Bayern 45.21 12.33 Dortmund 38.10 20.50\n",
+                     "Bayern 2.10 0.90 Dortmund 1.95\n",                              # a third column
+                     "FC Bayern München 2.31 0.87 Borussia Dortmund 4.5 % Ballverluste\n"[:0]):
+            self.assertEqual(manual.games_in_text(text), [], text)
+
+    def test_percentages_are_no_xg(self):
+        self.assertEqual(manual.games_in_text("FC Bayern München 2.31 0.87 Borussia Dortmund 4.5 % Ballverluste"),
+                         [("bayern-muenchen", "borussia-dortmund", 2.31, 0.87)])
+
+    def test_plan_from_text(self):
+        text = ("FC Bayern München 2.31 0.87 Borussia Dortmund\n"
+                "1. FC Köln 0.95 1.10 Hamburger SV\n"
+                "RB Leipzig 1.20 0.40 FC Augsburg\n"                 # still to come
+                "SC Freiburg 1.50 0.70 VfB Stuttgart\nSC Freiburg 1.55 0.70 VfB Stuttgart\n"
+                "Mainz 05 1.00 1.00 Union Berlin\n"                  # not in this season
+                "Borussia Dortmund 0.80 1.90 FC Bayern München\n")   # the return game, not played
+        todo, notes = manual.plan_from_text(self.conn, text, 2026, self.now)
+        self.assertEqual([(r["id"], xh, xa) for r, xh, xa in todo], [("oldb:1", 2.31, 0.87), ("oldb:2", 0.95, 1.1)])
+        self.assertEqual(notes, [
+            "RB Leipzig – FC Augsburg: noch nicht gespielt – übersprungen",
+            "SC Freiburg – VfB Stuttgart: verschiedene Werte im Text (1.50:0.70, 1.55:0.70) – übersprungen",
+            "2 Paarung(en) im Text ohne Spiel in der Saison 2026/27 (andere Saison oder Gastteam zuerst genannt)"])
+        with db.transaction(self.conn):
+            manual.set_xg(self.conn, "oldb:1", 2.31, 0.87)
+            self.conn.execute("UPDATE matches SET is_result = 1, xg_home = 1, xg_away = 1, source = 'understat' "
+                              "WHERE id = 'oldb:2'")
+        todo, notes = manual.plan_from_text(self.conn, text, 2026, self.now)
+        self.assertEqual(todo, [])                     # same values again: nothing to do
+        self.assertIn("1. FC Köln – Hamburger SV: hat schon xG 1.00:1.00 (understat) – unverändert", notes)
+
     def test_played_games_without_xg(self):
         rows = manual.played_without_xg(self.conn, self.now)
         self.assertEqual([r["id"] for r in rows], ["oldb:1", "oldb:2", "oldb:3"])   # not the future one
@@ -457,3 +500,23 @@ class XgCommandTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_text_with_preview_then_yes(self):
+        text = os.path.join(self.tmp.name, "kopiert.txt")
+        with open(text, "w", encoding="utf-8") as fh:
+            fh.write("Bundesliga 14. Spieltag\nFC Bayern München 2 2.31 – 0.87 1 Borussia Dortmund\n")
+        code, out, _ = self.run_cli("xg", "--text", text)
+        self.assertEqual(code, 0)
+        self.assertIn("FC Bayern München – Borussia Dortmund  (2:1)  xG 2.31:0.87", out)
+        self.assertIn("Nichts gespeichert – 1 Spiel gefunden. Prüfen und mit --yes übernehmen.", out)
+        with mock.patch("builtins.input", return_value="j"):
+            code, out, _ = self.run_cli("xg", "--text", text, "--no-compute", tty=True)
+        self.assertIn("1 Spiel eingetragen.", out)
+        conn = db.connect(self.path)
+        try:
+            row = conn.execute("SELECT xg_home, xg_away, source, is_result FROM matches").fetchone()
+        finally:
+            conn.close()
+        self.assertEqual(tuple(row), (2.31, 0.87, "manuell", 1))
+        code, out, _ = self.run_cli("xg", "--text", text, "--yes")
+        self.assertIn("Keine neuen xG-Werte", out)
