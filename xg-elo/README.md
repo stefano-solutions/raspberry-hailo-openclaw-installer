@@ -68,6 +68,17 @@ python3 -m xgelo update        # erster Lauf: alle Saisons ab 2014/15 (einige Mi
 python3 -m xgelo serve         # http://0.0.0.0:8780/
 ```
 
+### Claude Remote Control als Autostart (optional)
+
+Wer am Projekt mit Claude Code aus der App oder von claude.ai/code arbeitet, kann
+`claude remote-control` nach jedem Systemstart in einer tmux-Sitzung starten lassen:
+`deploy/remote-control.sh` startet die Sitzung `xgelo` auf einem eigenen tmux-Server
+und startet `claude remote-control` nach jedem Ende neu; `deploy/xgelo-remote.service`
+ist der passende systemd-User-Dienst (Einrichtung steht in der Datei). Ein Ordner kann
+nur von einem `remote-control` zugleich bedient werden: Läuft schon eines von Hand,
+versucht es die Schleife alle 30 Sekunden wieder. Ansehen: `tmux -L xgelo attach -t xgelo`,
+Protokoll: `data/remote-control.log`.
+
 ## Seiten
 
 | Pfad | Inhalt |

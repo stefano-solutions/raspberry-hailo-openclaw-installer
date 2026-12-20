@@ -1,0 +1,19 @@
+# Claude Remote Control für xg-elo nach jedem Systemstart (systemd-User-Dienst).
+# Einrichten (einmal; "loginctl enable-linger" sorgt für den Start ohne Anmeldung):
+#   mkdir -p ~/.config/systemd/user
+#   cp deploy/xgelo-remote.service ~/.config/systemd/user/   (Pfad in ExecStart anpassen)
+#   systemctl --user daemon-reload && systemctl --user enable xgelo-remote.service
+# Sitzung ansehen: tmux -L xgelo attach -t xgelo
+[Unit]
+Description=Claude Remote Control für xg-elo (tmux -L xgelo, Sitzung xgelo)
+After=default.target network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/home/pi/xg-elo-projekt/xg-elo/deploy/remote-control.sh
+ExecStop=/usr/bin/tmux -L xgelo kill-server
+
+[Install]
+WantedBy=default.target
