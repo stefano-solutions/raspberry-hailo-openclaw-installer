@@ -67,11 +67,13 @@ class AdviceTest(unittest.TestCase):
         for a in self.data["advice"].values():
             self.assertEqual(a["favourite"], [2, 1] if a["p_home"] >= a["p_away"] else [1, 2])
             self.assertAlmostEqual(a["p_home"] + a["p_draw"] + a["p_away"], 1.0, places=6)
-            self.assertNotEqual(a["tip"][0], a["tip"][1])                      # never a draw
-            self.assertGreaterEqual(a["ev"], a["favourite_ev"] - 1e-12)          # the best win tip
-            self.assertTrue(all(a["ev"] >= ev - 1e-12 for h, g, ev in a["alternatives"] if h != g))
-            if a["draw_ahead"]:
-                self.assertGreater(a["draw_ahead"][2], a["ev"])
+            self.assertGreaterEqual(a["ev"], a["favourite_ev"] - 1e-12)          # the most expected points
+            self.assertTrue(all(a["ev"] >= ev - 1e-12 for _h, _g, ev in a["alternatives"]))
+            if a["tip"][0] == a["tip"][1]:                                        # a draw: best win tip shown
+                self.assertNotEqual(a["win_tip"][0], a["win_tip"][1])
+                self.assertLessEqual(a["win_tip"][2], a["ev"] + 1e-12)
+            else:
+                self.assertIsNone(a["win_tip"])
 
     def test_probabilities_are_the_sites_xg_results(self):
         # the same distribution as the 1X2 and the 5x5 grid stored for the game
@@ -95,7 +97,7 @@ class AdviceTest(unittest.TestCase):
         self.assertEqual(seen, [per_season[2014], per_season[2014] + per_season[2015]])   # only earlier games
         self.assertEqual([s["season"] for s in bt["seasons"]], [2015, 2016])
         self.assertEqual(bt["games"], sum(s["games"] for s in bt["seasons"]))
-        self.assertEqual(set(bt["overall"]), {"favourite", "expected", "with_draws", "likely", "home"})
+        self.assertEqual(set(bt["overall"]), {"favourite", "expected", "without_draws", "likely", "home"})
         self.assertNotIn("expected", bt["vs_recommended"])
 
     def test_page(self):

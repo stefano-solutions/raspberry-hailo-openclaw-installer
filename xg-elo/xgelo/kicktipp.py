@@ -8,14 +8,13 @@ computed against it as if the xG result were the real one.
 Points: Kicktipp's default rule, exact result 4, right goal difference 3 (not for
 draws), right tendency 2 (configurable: XGELO_KICKTIPP="4,3,2").
 
-The tip is the win tip (no draw) with the most expected points in that
-distribution: 2:1 or 1:2 most of the time (all win tips share 2 x P(win); a one-goal
-margin is the most common one, and 2:1 its most common score), 1:0, 2:0 or 3:1 when
-the numbers say so. Draw tips are left out: rounded xG end 1:1 far more often than
-real games (16.6 % against 11.5 % since 2019/20), so a draw tip that leads on xG pays
-about 0.7 points with real goals, a win tip about 1.3. In the walk-forward backtest
-(shown on /kicktipp) this tip is the best of all strategies tried; with draw tips it
-was clearly worse, the favourite's plain 2:1 is as good.
+The tip is the score with the most expected points in that distribution, draws
+included (the owner's choice): 2:1 or 1:2 most of the time (all win tips share
+2 x P(win); a one-goal margin is the most common one, and 2:1 its most common score),
+1:1 in balanced games, 3:1 for clear favourites. Where the tip is a draw, the best win
+tip is shown next to it: rounded xG end 1:1 far more often than real games (16.6 %
+against 11.5 % since 2019/20), and in the walk-forward backtest (shown on /kicktipp)
+leaving the draws out scored more points.
 """
 
 import math
@@ -64,15 +63,15 @@ def _outcomes(P: list[float]) -> tuple[float, float, float]:
 def advise(P: list[float]) -> dict:
     ev = expected_points(P)
     p_home, p_draw, p_away = _outcomes(P)
-    tip = max(WIN_TIPS, key=ev.get)
-    best = max(ev, key=ev.get)              # may be a draw: shown, not tipped
+    tip = max(ev, key=ev.get)
+    win = max(WIN_TIPS, key=ev.get)          # shown next to a draw tip
     fav = favourite_tip(p_home, p_away)
     others = sorted((t for t in ev if t != tip), key=lambda t: -ev[t])[:4]
-    p_tendency = p_home if tip[0] > tip[1] else p_away
+    p_tendency = p_home if tip[0] > tip[1] else p_away if tip[0] < tip[1] else p_draw
     return {"tip": list(tip), "ev": ev[tip], "p_tendency": p_tendency,
             "p_home": p_home, "p_draw": p_draw, "p_away": p_away,
             "favourite": list(fav), "favourite_ev": ev[fav],
-            "draw_ahead": [best[0], best[1], ev[best]] if best[0] == best[1] else None,
+            "win_tip": [win[0], win[1], ev[win]] if tip[0] == tip[1] else None,
             "alternatives": [[t[0], t[1], ev[t]] for t in others]}
 
 
@@ -82,7 +81,7 @@ def backtest(rows: list[tuple]) -> dict | None:
     rows: (season, dr, tilt_home, tilt_away, xr_home, xr_away, goals_home, goals_away)
     of rated games in time order. Tips are scored against the real goals."""
     seasons = sorted({r[0] for r in rows if r[0] >= BACKTEST_FROM})
-    names = ("expected", "favourite", "with_draws", "likely", "home")
+    names = ("expected", "without_draws", "favourite", "likely", "home")
     total, per = defaultdict(float), defaultdict(lambda: defaultdict(float))
     games, diffs = defaultdict(int), defaultdict(list)
     promised = 0.0                     # expected points of the recommended tip, on xG results
@@ -95,8 +94,8 @@ def backtest(rows: list[tuple]) -> dict | None:
             P = distribution(hist, dr, th, ta)
             ev = expected_points(P)
             p_home, _p_draw, p_away = _outcomes(P)
-            tips = {"favourite": favourite_tip(p_home, p_away), "expected": max(WIN_TIPS, key=ev.get),
-                    "with_draws": max(ev, key=ev.get),
+            tips = {"favourite": favourite_tip(p_home, p_away), "expected": max(ev, key=ev.get),
+                    "without_draws": max(WIN_TIPS, key=ev.get),
                     "likely": model.CELLS[max(range(len(P)), key=P.__getitem__)], "home": (2, 1)}
             base = points(tips["expected"], (gh, ga))
             promised += ev[tips["expected"]]

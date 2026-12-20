@@ -628,9 +628,9 @@ def fixtures_page(conn, meta: dict) -> str:
 
 
 KICKTIPP_STRATEGIES = {
-    "expected": "Meiste erwartete Punkte, ohne Remis (die Empfehlung)",
+    "expected": "Meiste erwartete Punkte (die Empfehlung)",
+    "without_draws": "Meiste erwartete Punkte, ohne Remis",
     "favourite": "Favorit 2:1",
-    "with_draws": "Meiste erwartete Punkte, auch Remis",
     "likely": "Wahrscheinlichstes xG-Ergebnis",
     "home": "Immer 2:1 für die Heimmannschaft",
 }
@@ -662,10 +662,10 @@ def kicktipp_page(conn, meta: dict) -> str:
             fav = a.get("favourite") or a["tip"]
             note = (f'<br><small class="muted">Favorit {_score(fav)}: {dec(a["favourite_ev"], 2)}</small>'
                     if fav != a["tip"] else "")
-            if a.get("draw_ahead"):
-                d = a["draw_ahead"]
-                note += (f'<br><small class="muted" title="Remis-Tipps zahlen sich mit echten Toren nicht aus">'
-                         f'nach xG vorn: {d[0]}:{d[1]} ({dec(d[2], 2)})</small>')
+            if a.get("win_tip"):
+                w = a["win_tip"]
+                note += (f'<br><small class="muted" title="Remis-Tipps brachten in der Rückrechnung weniger Punkte">'
+                         f'bester Siegtipp: {w[0]}:{w[1]} ({dec(w[2], 2)})</small>')
             trs.append(
                 f'<tr><td class="when"><a href="/spiel/{h(m["id"])}">{date_de(m["kickoff"])}</a></td>'
                 f'<td>{team_link(m["home"], m["home_name"])} – {team_link(m["away"], m["away_name"])}</td>'
@@ -720,21 +720,21 @@ Punkte nach der Regel {rule[0]}/{rule[1]}/{rule[2]}.</p>
     body = f"""<section class="head"><h1>Kicktipp</h1>
 <p class="sub">Was tippen? Punkte nach der Kicktipp-Standardregel: exaktes Ergebnis {rule[0]}, richtige Tordifferenz
 {rule[1]} (nicht bei Remis), richtige Tendenz {rule[2]}. <a href="/api/kicktipp.csv">CSV</a></p></section>
-<p class="note"><b>Kurz:</b> Der Tipp ist der Siegtipp mit den meisten erwarteten Kicktipp-Punkten nach den
-xG-Ergebnis-Wahrscheinlichkeiten von xG-Elo. Meist ist das 2:1 bzw. 1:2: Alle Siegtipps teilen sich die Tendenz-Punkte,
-ein Tor Vorsprung ist der häufigste Sieg und 2:1 dabei das häufigste Ergebnis; manchmal 1:0, 2:0 oder 3:1. Remis werden
-nicht getippt: Gerundete xG enden viel öfter 1:1 als echte Spiele, und ein Remis-Tipp brachte mit echten Toren im Schnitt
-nur gut halb so viele Punkte wie ein Siegtipp. Sieht die xG-Rechnung ein Remis vorn, steht es klein darunter.</p>
+<p class="note"><b>Kurz:</b> Der Tipp ist das Ergebnis mit den meisten erwarteten Kicktipp-Punkten nach den
+xG-Ergebnis-Wahrscheinlichkeiten von xG-Elo, Remis eingeschlossen. Meist ist das 2:1 bzw. 1:2: Alle Siegtipps teilen sich
+die Tendenz-Punkte, ein Tor Vorsprung ist der häufigste Sieg und 2:1 dabei das häufigste Ergebnis; bei ausgeglichenen
+Spielen 1:1, bei klaren Favoriten 3:1. Ist der Tipp ein Remis, steht der beste Siegtipp darunter – gerundete xG enden
+viel öfter 1:1 als echte Spiele, und in der Rückrechnung unten brachten Siegtipps statt Remis mehr Punkte.</p>
 {"".join(parts)}
 {evidence}
 <section class="card"><h2>Wie es gerechnet wird</h2>
 <p>Grundlage sind die eigenen <b>xG-Ergebnis-Wahrscheinlichkeiten</b> von xG-Elo – dieselben wie im 5×5-Raster jedes
 Spiels, nur vollständig bis 6:6: das Histogramm der gerundeten xG-Ergebnisse über der Elo-Differenz, verschoben um den Tilt
 beider Vereine. Für jeden möglichen Tipp ergeben sich daraus die erwarteten Kicktipp-Punkte, als wäre das xG-Ergebnis das
-echte, und getippt wird der Siegtipp mit den meisten erwarteten Punkten. Die erwarteten Punkte eines Siegtipps sind
-2 × P(Sieg) + P(gleiche Tordifferenz) + P(genau dieses Ergebnis) (bei der Regel 4/3/2); deshalb entscheidet vor allem die
-Tendenz. Remis-Tipps bleiben außen vor: gerundete xG enden 1:1 in 16,6 % der Spiele, echte nur in 11,5 % – in der
-Rückrechnung oben hat das Mitnehmen der Remis-Tipps deutlich Punkte gekostet.</p></section>"""
+echte, und getippt wird das Ergebnis mit den meisten erwarteten Punkten. Die erwarteten Punkte eines Siegtipps sind
+2 × P(Sieg) + P(gleiche Tordifferenz) + P(genau dieses Ergebnis), die eines Remis-Tipps 2 × P(Remis) + 2 × P(genau dieses
+Ergebnis) (bei der Regel 4/3/2); deshalb entscheidet vor allem die Tendenz. Gerundete xG enden 1:1 in 16,6 % der Spiele,
+echte nur in 11,5 % – deshalb haben Remis-Tipps in der Rückrechnung oben Punkte gekostet.</p></section>"""
     return page("Kicktipp", body, "/kicktipp", meta)
 
 
