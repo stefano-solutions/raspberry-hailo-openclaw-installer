@@ -257,6 +257,16 @@ def cmd_backup(args) -> int:
     return 0
 
 
+def cmd_check(args) -> int:
+    """Integrity check, e.g. after a power cut; runs before every service start."""
+    from . import backup
+    state = backup.check(args.db or config.DB_PATH, config.BACKUP_DIR, repair=args.repair)
+    print({"ok": "Datenbank in Ordnung", "missing": "Noch keine Datenbank (erster Start)",
+           "repaired": "Datenbank aus der Sicherung wiederhergestellt – der nächste update holt den Rest",
+           "damaged": "Datenbank beschädigt" + ("" if args.repair else " – reparieren mit: check --repair")}[state])
+    return 1 if state == "damaged" else 0
+
+
 def cmd_restore(args) -> int:
     from . import backup
     count, safety = backup.restore(args.db, args.file, config.BACKUP_DIR)
@@ -465,6 +475,10 @@ def main(argv=None) -> int:
     b.add_argument("--dir", help=f"Zielverzeichnis, Standard: {config.BACKUP_DIR}")
     b.add_argument("--keep", type=int, default=config.BACKUP_KEEP, help="so viele Tage aufheben")
     b.set_defaults(fn=cmd_backup)
+    ck = sub.add_parser("check", help="Datenbank prüfen (z. B. nach einem Stromausfall)")
+    ck.add_argument("--repair", action="store_true",
+                    help="beschädigte Datenbank durch die neueste intakte Sicherung ersetzen")
+    ck.set_defaults(fn=cmd_check)
     r = sub.add_parser("restore", help="Datenbank aus einer Sicherung wiederherstellen")
     r.add_argument("file")
     r.set_defaults(fn=cmd_restore)

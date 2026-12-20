@@ -383,6 +383,13 @@ verschwinden. Alles andere rechnet `compute` jederzeit neu aus.
   letzten 14 Tage bleiben erhalten. Die Sicherung nutzt die Online-Backup-Funktion von
   SQLite und ist deshalb auch bei laufender Webseite konsistent. Eine fehlgeschlagene
   Sicherung hält das Update nicht auf.
+* **Nach einem Stromausfall:** Vor jedem Start von Webseite und Update prüft
+  `python3 -m xgelo check --repair` die Datenbank. Ist sie beschädigt oder fehlt sie,
+  wird sie als `xgelo-defekt-….sqlite` zur Seite gelegt und durch die neueste intakte
+  Sicherung ersetzt; der nächste Update-Lauf holt den Rest nach. Eine beschädigte
+  Datenbank überschreibt nie eine Sicherung, und jede Sicherung ist geprüft und auf der
+  Platte (`fsync`), bevor sie die alte Datei ersetzt. Ohne `--repair` meldet `check`
+  nur den Zustand (Rückgabewert 1 bei einem Schaden).
 * **Wiederherstellen:** `python3 -m xgelo restore ~/.local/share/xgelo/backups/xgelo-2026-12-18.sqlite`.
   Der bisherige Stand wird vorher als `xgelo-vor-wiederherstellung-….sqlite` abgelegt
   und nie automatisch gelöscht. Die Webseite darf dabei weiterlaufen.

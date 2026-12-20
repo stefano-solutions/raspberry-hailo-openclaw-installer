@@ -12,6 +12,8 @@ Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 Environment=XGELO_DATA_DIR=@DATA_DIR@
 Environment=XGELO_DB=@DB@
 EnvironmentFile=-@DATA_DIR@/xgelo.env
+# after a power cut: check the database, a damaged one is replaced by the newest intact backup
+ExecStartPre=-@PYTHON@ -m xgelo check --repair
 ExecStart=@PYTHON@ -m xgelo serve --host @HOST@ --port @PORT@
 Restart=on-failure
 RestartSec=5
