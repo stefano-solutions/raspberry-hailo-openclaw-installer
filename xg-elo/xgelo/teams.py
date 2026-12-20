@@ -10,11 +10,11 @@ CLUBS = {
     "bayern-muenchen": ("FC Bayern München", "FCB", ["Bayern Munich", "Bayern München", "FC Bayern", "Bayern"]),
     "borussia-dortmund": ("Borussia Dortmund", "BVB", ["Dortmund", "BVB"]),
     "rb-leipzig": ("RB Leipzig", "RBL", ["RasenBallsport Leipzig", "Red Bull Leipzig", "Leipzig"]),
-    "bayer-leverkusen": ("Bayer 04 Leverkusen", "B04", ["Bayer Leverkusen", "Leverkusen"]),
+    "bayer-leverkusen": ("Bayer 04 Leverkusen", "B04", ["Bayer Leverkusen", "Leverkusen", "Bayer"]),
     "borussia-moenchengladbach": ("Borussia Mönchengladbach", "BMG", [
         "Borussia M.Gladbach", "Bor. Mönchengladbach", "Mönchengladbach", "Gladbach", "M'gladbach"]),
     "vfl-wolfsburg": ("VfL Wolfsburg", "WOB", ["Wolfsburg"]),
-    "eintracht-frankfurt": ("Eintracht Frankfurt", "SGE", ["Frankfurt"]),
+    "eintracht-frankfurt": ("Eintracht Frankfurt", "SGE", ["Frankfurt", "Eintracht"]),   # xgscore.io's short name
     "hertha-bsc": ("Hertha BSC", "BSC", ["Hertha Berlin", "Hertha"]),
     "werder-bremen": ("SV Werder Bremen", "SVW", ["Werder Bremen", "Bremen", "Werder"]),
     "schalke-04": ("FC Schalke 04", "S04", ["Schalke 04", "Schalke"]),

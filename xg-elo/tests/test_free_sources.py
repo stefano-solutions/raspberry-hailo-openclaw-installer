@@ -308,6 +308,39 @@ class XgscoreTest(unittest.TestCase):
         for name in ("Bayern Munich", "Union Berlin", "Borussia M'gladbach", "Augsburg", "Hamburg", "Stuttgart",
                      "Red Bull Leipzig", "Freiburg", "Hoffenheim", "St. Pauli", "Wolfsburg", "Koln"):
             self.assertTrue(teams.resolve(name)[3], name)
+        self.assertEqual(teams.resolve("Bayer")[0], "bayer-leverkusen")
+        self.assertEqual(teams.resolve("Eintracht")[0], "eintracht-frankfurt")
+
+    def test_club_spelling_in_page_addresses(self):
+        cache = {"/bundesliga/bayern-munich-werder/xg-statistics": ["bayern-muenchen", "werder-bremen"],
+                 "/bundesliga/rb-leipzig-borussia-d/xg-statistics": ["rb-leipzig", "borussia-dortmund"],
+                 "/bundesliga/schalke-borussia-m/xg-statistics": ["schalke-04", "borussia-moenchengladbach"],
+                 "/bundesliga/koln-hamburg/xg-statistics": ["fc-koeln", "hamburger-sv"]}
+        self.assertEqual(xgscore.club_slugs(cache), {
+            "bayern-muenchen": "bayern-munich", "werder-bremen": "werder", "rb-leipzig": "rb-leipzig",
+            "borussia-dortmund": "borussia-d", "schalke-04": "schalke", "borussia-moenchengladbach": "borussia-m",
+            "fc-koeln": "koln", "hamburger-sv": "hamburg"})
+
+    def test_games_of_earlier_matchdays_are_found_from_the_club_spellings(self):
+        # the league page links only the current matchday; this game is not linked anywhere
+        with db.transaction(self.conn):
+            store_matches(self.conn, [MatchRow(id="oldb:5", season=2026, kickoff="2026-11-01 15:30:00",
+                                               home_name="Hamburger SV", away_name="FC Bayern München",
+                                               is_result=False, xg_home=None, xg_away=None, goals_home=1,
+                                               goals_away=3, source="openligadb")])
+        _Free.pages["/bundesliga/hamburg-bayern-munich/xg-statistics"] = (200, "text/html", xgscore_page(
+            "Hamburg", "Bayern Munich", (1, 3), (0.8, 2.9), "November 1, 2026"))
+        n, log = self.fill()
+        self.assertEqual(n, 2)
+        row = self.conn.execute("SELECT xg_home, xg_away FROM matches WHERE id = 'oldb:5'").fetchone()
+        self.assertEqual(tuple(row), (0.8, 2.9))
+
+    def test_a_page_remembered_with_unknown_clubs_is_read_again(self):
+        with db.transaction(self.conn):   # learned before "Bayern"/"Borussia" were known names
+            db.set_meta(self.conn, xgscore.CACHE,
+                        {"/bundesliga/bayern-munich-borussia-dortmund/xg-statistics": ["bayern", "borussia"]})
+        n, _log = self.fill()
+        self.assertEqual(n, 1)
 
     def test_played_games_get_their_xg_and_the_pages_are_remembered(self):
         n, log = self.fill()

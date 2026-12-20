@@ -9,8 +9,10 @@ is the date of our game and its score our real score (from OpenLigaDB).
 
 Polite by design: nothing is fetched while no played game lacks xG; robots.txt is
 read first and obeyed; one request every few seconds and at most MAX_PAGES per run.
-Pages are found through the links on the league pages; which page belongs to which
-pairing is learned from its title and remembered, so later runs go straight to it.
+The league pages link only the current matchday. Which page belongs to which pairing is
+learned from its title and remembered, so later runs go straight to it; from those pages
+the site's spelling of every club in the address ("bayern-munich", "borussia-d") is
+learned too, and the pages of earlier matchdays are found by putting two of them together.
 xgscore.io computes xG with its own model, not Understat's.
 """
 
@@ -128,14 +130,43 @@ class _Site:
 
 def _slug_words(key: str) -> set[str]:
     display, short, aliases = teams.CLUBS.get(key, (key, "", []))
-    return {w for name in (display, key, *aliases) for w in teams.slugify(name).split("-") if len(w) > 2}
+    return {teams.normalize(w) for name in (display, key, *aliases)
+            for w in teams.slugify(name).split("-") if len(w) > 2}
 
 
 def _likely(path: str, games) -> int:
     """How well a page address fits the games still without xG: higher comes first."""
-    words = set(path.split("/")[2].split("-"))
+    words = {teams.normalize(w) for w in path.split("/")[2].split("-")}
     return max((len(words & _slug_words(g["home"])) + len(words & _slug_words(g["away"])) for g in games),
                default=0)
+
+
+def _split(path: str, pair) -> tuple[str, str] | None:
+    """The two club parts of a page address ("bayern-munich", "werder"), or None if
+    the address cannot be split unambiguously along the club names."""
+    parts = path.split("/")[2].split("-")
+    home, away = _slug_words(pair[0]), _slug_words(pair[1])
+    scored = []
+    for i in range(1, len(parts)):
+        h, a = {teams.normalize(w) for w in parts[:i]}, {teams.normalize(w) for w in parts[i:]}
+        if h & home and a & away:
+            scored.append((len(h & home) + len(a & away) - len(h & away) - len(a & home), i))
+    scored.sort(reverse=True)
+    if not scored or (len(scored) > 1 and scored[0][0] == scored[1][0]):
+        return None
+    i = scored[0][1]
+    return "-".join(parts[:i]), "-".join(parts[i:])
+
+
+def club_slugs(cache: dict) -> dict[str, str]:
+    """{club key: how xgscore.io writes it in page addresses}, from the known pages."""
+    votes: dict[str, dict[str, int]] = {}
+    for path, pair in cache.items():
+        split = _split(path, pair)
+        for key, slug in zip(pair, split or ()):
+            votes.setdefault(key, {}).setdefault(slug, 0)
+            votes[key][slug] += 1
+    return {key: max(v, key=v.get) for key, v in votes.items()}
 
 
 def fill(conn, season: int, log=print, client: Client | None = None, sleep=None,
@@ -151,11 +182,15 @@ def fill(conn, season: int, log=print, client: Client | None = None, sleep=None,
         log(f"xgscore.io nicht erreichbar ({exc}) – nächster Versuch beim nächsten Lauf")
         return 0
     cache: dict = db.get_meta(conn, CACHE, {}) or {}
+    # a page read while its club names were not yet known is read again
+    cache = {p: v for p, v in cache.items() if all(k in teams.CLUBS for k in v)}
     by_pair = {tuple(v): p for p, v in cache.items()}
     wanted = {(g["home"], g["away"]): g for g in games}
     found: dict = {}
+    seen: set[str] = set()
 
     def read(path: str):
+        seen.add(path)
         try:
             body = site.get(path)
         except FetchError as exc:
@@ -189,6 +224,13 @@ def fill(conn, season: int, log=print, client: Client | None = None, sleep=None,
             for path in sorted(links - set(cache), key=lambda p: (-_likely(p, todo), p)):
                 if len(found) == len(wanted) or site.asked >= site.budget:
                     break
+                read(path)
+        slugs = club_slugs(cache)                      # earlier matchdays: address from the clubs
+        for pair in wanted:
+            if pair in found or site.asked >= site.budget or not all(k in slugs for k in pair):
+                continue
+            path = f"/bundesliga/{slugs[pair[0]]}-{slugs[pair[1]]}/xg-statistics"
+            if path not in seen:
                 read(path)
     except FetchError as exc:
         log(f"xgscore.io bittet um eine Pause (HTTP {exc.status}) – der Rest folgt beim nächsten Lauf")
