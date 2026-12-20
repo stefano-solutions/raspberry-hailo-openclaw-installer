@@ -39,8 +39,8 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(kicktipp.points((2, 1), (1, 1), (5, 3, 1)), 0)
 
     def test_favourite_tip(self):
-        self.assertEqual(kicktipp.favourite_tip(0.62), (2, 1))
-        self.assertEqual(kicktipp.favourite_tip(0.41), (1, 2))
+        self.assertEqual(kicktipp.favourite_tip(0.55, 0.20), (2, 1))
+        self.assertEqual(kicktipp.favourite_tip(0.30, 0.45), (1, 2))
 
     def test_expected_points_of_a_sure_result(self):
         P = [1.0 if c == (2, 1) else 0.0 for c in model.CELLS]
@@ -63,22 +63,32 @@ class AdviceTest(unittest.TestCase):
     def test_every_open_game_has_advice(self):
         open_games = self.conn.execute("SELECT COUNT(*) FROM matches WHERE is_result = 0 AND goals_home IS NULL").fetchone()[0]
         self.assertEqual(len(self.data["advice"]), open_games)
+        self.assertEqual(self.data["basis"], "xg")
         for a in self.data["advice"].values():
-            self.assertIn(a["tip"], ([2, 1], [1, 2]))
+            self.assertEqual(a["tip"], [2, 1] if a["p_home"] >= a["p_away"] else [1, 2])
             self.assertAlmostEqual(a["p_home"] + a["p_draw"] + a["p_away"], 1.0, places=6)
             self.assertGreaterEqual(a["best_ev"], a["ev"] - 1e-12)
+
+    def test_probabilities_are_the_sites_xg_results(self):
+        # the same distribution as the 1X2 and the 4x4 grid stored for the game
+        for mid, a in list(self.data["advice"].items())[:10]:
+            row = self.conn.execute("SELECT p_home, p_draw, p_away FROM match_calc WHERE match_id = ?", (mid,)).fetchone()
+            for got, want in zip((a["p_home"], a["p_draw"], a["p_away"]), row):
+                self.assertAlmostEqual(got, want, places=9)
 
     def test_backtest_only_looks_back(self):
         self.assertIsNone(self.data["backtest"])          # synthetic seasons end before 2019/20
         rows = [tuple(r) for r in self.conn.execute(
-            "SELECT m.season, c.dr, m.goals_home, m.goals_away, c.e_home FROM matches m JOIN match_calc c "
-            "ON c.match_id = m.id WHERE m.is_result = 1 ORDER BY m.kickoff")]
-        with mock.patch.object(kicktipp, "BACKTEST_FROM", 2015):
-            seen = []
-            real_build = kicktipp.predictor_for
-            with mock.patch.object(kicktipp, "predictor_for", side_effect=lambda past: seen.append(max(r[0] for r in past)) or real_build(past)):
-                bt = kicktipp.backtest(rows)
-        self.assertEqual(seen, [2014, 2015])              # 2015 tipped from 2014, 2016 from 2014-15
+            "SELECT m.season, c.dr, c.tilt_home, c.tilt_away, c.xr_home, c.xr_away, m.goals_home, m.goals_away "
+            "FROM matches m JOIN match_calc c ON c.match_id = m.id WHERE m.is_result = 1 ORDER BY m.kickoff")]
+        seen = []
+        real_build = model.Histogram.build
+        with mock.patch.object(kicktipp, "BACKTEST_FROM", 2015), \
+                mock.patch.object(model.Histogram, "build",
+                                  side_effect=lambda samples: seen.append(len(samples)) or real_build(samples)):
+            bt = kicktipp.backtest(rows)
+        per_season = {s: sum(1 for r in rows if r[0] == s) for s in (2014, 2015)}
+        self.assertEqual(seen, [per_season[2014], per_season[2014] + per_season[2015]])   # only earlier games
         self.assertEqual([s["season"] for s in bt["seasons"]], [2015, 2016])
         self.assertEqual(bt["games"], sum(s["games"] for s in bt["seasons"]))
         self.assertEqual(set(bt["overall"]), {"favourite", "expected", "likely", "home"})

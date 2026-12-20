@@ -608,7 +608,7 @@ def fixtures_page(conn, meta: dict) -> str:
 KICKTIPP_STRATEGIES = {
     "favourite": "Favorit 2:1 (die Empfehlung)",
     "expected": "Tipp mit den meisten erwarteten Punkten",
-    "likely": "Wahrscheinlichstes Ergebnis",
+    "likely": "Wahrscheinlichstes xG-Ergebnis",
     "home": "Immer 2:1 für die Heimmannschaft",
 }
 
@@ -636,7 +636,7 @@ def kicktipp_page(conn, meta: dict) -> str:
         for m in games:
             a = advice[m["id"]]
             alt = " · ".join(f"{_score(t)} {dec(ev, 2)}" for t0, t1, ev in a["alternatives"] for t in [(t0, t1)])
-            note = (f'<br><small class="muted">rechnerisch knapp vorn: {_score(a["best"])} ({dec(a["best_ev"], 2)})</small>'
+            note = (f'<br><small class="muted">nach xG-Rechnung vorn: {_score(a["best"])} ({dec(a["best_ev"], 2)})</small>'
                     if a["best"] != a["tip"] else "")
             trs.append(
                 f'<tr><td class="when"><a href="/spiel/{h(m["id"])}">{date_de(m["kickoff"])}</a></td>'
@@ -648,7 +648,8 @@ def kicktipp_page(conn, meta: dict) -> str:
         title = f"{md}. Spieltag" if md else "Offene Spiele"
         parts.append(f'<h2>{title}</h2><div class="scroll"><table class="plain kicktipp"><thead><tr>'
                      '<th>Datum</th><th>Spiel</th><th class="n">Tipp</th>'
-                     '<th class="n" title="Erwartete Kicktipp-Punkte für diesen Tipp">erw. Pkt</th>'
+                     '<th class="n" title="Erwartete Kicktipp-Punkte für diesen Tipp, gerechnet auf xG-Ergebnisse '
+                     '(mit echten Toren kommt weniger heraus, siehe unten)">erw. Pkt (xG)</th>'
                      '<th class="n" title="Wahrscheinlichkeit, dass die Tendenz stimmt (mindestens die Tendenz-Punkte)">'
                      'Tendenz</th><th class="n" title="Wahrscheinlichkeit für ein Remis">Remis</th>'
                      '<th>andere Tipps (erw. Pkt)</th></tr></thead><tbody>' + "".join(trs) + "</tbody></table></div>")
@@ -668,12 +669,22 @@ def kicktipp_page(conn, meta: dict) -> str:
             f'<tr><td>{season_label(x["season"])}</td><td class="n">{x["games"]}</td>'
             + "".join(f'<td class="n">{dec(x[k], 2)}</td>' for k in KICKTIPP_STRATEGIES) + "</tr>"
             for x in bt["seasons"])
+        promised = ""
+        if bt.get("promised"):
+            share = bt["overall"]["favourite"] / bt["promised"]
+            promised = (f'<p class="legend"><b>Erwartete Punkte richtig lesen:</b> Auf die xG-Ergebnisse gerechnet versprach der '
+                        f'Favorit-Tipp im Schnitt {dec(bt["promised"], 2)} Punkte, mit den echten Toren kamen '
+                        f'{dec(bt["overall"]["favourite"], 2)} heraus – rund {round(share * 100)} %. Gerundete xG sind '
+                        f'berechenbarer als echte Tore (Glück, Pfosten, Torwart fallen heraus). Für den Vergleich der Tipps '
+                        f'untereinander taugen die Zahlen, als Punkteprognose sind sie zu hoch.</p>')
         evidence = f"""<section class="card"><h2>Was hätte es gebracht?</h2>
-<p class="legend">{bt["games"]} Spiele ab {season_label(config.DISPLAY_FROM_SEASON)}, jedes getippt mit einem Modell, das nur
-die Saisons davor kannte. Punkte nach der Regel {rule[0]}/{rule[1]}/{rule[2]}.</p>
+<p class="legend">{bt["games"]} Spiele ab {season_label(config.DISPLAY_FROM_SEASON)}, jedes getippt mit den
+xG-Ergebnis-Wahrscheinlichkeiten eines Histogramms, das nur die Saisons davor kannte, und gewertet mit den echten Toren.
+Punkte nach der Regel {rule[0]}/{rule[1]}/{rule[2]}.</p>
 <div class="scroll"><table class="plain"><thead><tr><th>Strategie</th><th class="n">Pkt/Spiel</th>
 <th class="n">je Saison</th><th class="n" title="Unterschied zu Favorit 2:1 je Spiel, mit 95-%-Intervall">gegen Favorit 2:1</th>
 </tr></thead><tbody>{"".join(rows)}</tbody></table></div>
+{promised}
 <details class="table-view"><summary>Je Saison</summary><div class="scroll"><table class="plain"><thead><tr><th>Saison</th>
 <th class="n">Spiele</th>{"".join(f'<th class="n">{h(v.split(" (")[0])}</th>' for v in KICKTIPP_STRATEGIES.values())}</tr>
 </thead><tbody>{seasons}</tbody></table></div></details></section>"""
@@ -681,18 +692,18 @@ die Saisons davor kannte. Punkte nach der Regel {rule[0]}/{rule[1]}/{rule[2]}.</
     body = f"""<section class="head"><h1>Kicktipp</h1>
 <p class="sub">Was tippen? Punkte nach der Kicktipp-Standardregel: exaktes Ergebnis {rule[0]}, richtige Tordifferenz
 {rule[1]} (nicht bei Remis), richtige Tendenz {rule[2]}. <a href="/api/kicktipp.csv">CSV</a></p></section>
-<p class="note"><b>Kurz:</b> Tipp den Favoriten nach xG-Elo mit <b>2:1</b> (auswärts 1:2). Die Punkte kommen fast nur aus der
+<p class="note"><b>Kurz:</b> Tipp den Favoriten mit <b>2:1</b> (auswärts 1:2). Die Punkte kommen fast nur aus der
 richtigen Tendenz; kein Ergebnis-Feintuning hat in den letzten Saisons mehr gebracht. Ein Remis zu tippen lohnt sich
-praktisch nie, und das wahrscheinlichste Ergebnis (oft 1:1) zu tippen kostet gut 100 Punkte pro Saison.</p>
+praktisch nie, und das wahrscheinlichste xG-Ergebnis (oft 1:1) zu tippen kostet viele Punkte pro Saison.</p>
 {"".join(parts)}
 {evidence}
 <section class="card"><h2>Wie es gerechnet wird</h2>
-<p>xG-Elo bewertet die Teams nach ihren gerundeten xG – Kicktipp zählt aber echte Tore. Für die Tipps gibt es deshalb ein
-eigenes Ergebnis-Histogramm der <b>echten</b> Ergebnisse über der Elo-Differenz vor dem Spiel (dasselbe Verfahren wie für
-die xG-Ergebnisse), auf das Torniveau der letzten 306 Spiele angehoben ({dec(data.get("level") or 1, 3)}-fach: es fallen
-heute mehr Tore als 2014–2018). Daraus ergeben sich für jeden möglichen Tipp die erwarteten Punkte. Der Favorit ist das
-Team mit der höheren Elo-Erwartung inklusive Heimvorteil. „Rechnerisch knapp vorn“ zeigt, wenn das Modell einen anderen
-Tipp leicht vorne sieht – in der Rückrechnung oben hat das im Schnitt nicht mehr Punkte gebracht.</p></section>"""
+<p>Grundlage sind die eigenen <b>xG-Ergebnis-Wahrscheinlichkeiten</b> von xG-Elo – dieselben wie im 4×4-Raster jedes
+Spiels, nur vollständig bis 6:6: das Histogramm der gerundeten xG-Ergebnisse über der Elo-Differenz, verschoben um den Tilt
+beider Vereine. Für jeden möglichen Tipp ergeben sich daraus die erwarteten Kicktipp-Punkte, als wäre das xG-Ergebnis das
+echte. Favorit ist, wessen Sieg wahrscheinlicher ist. „Nach xG-Rechnung vorn“ zeigt, wenn ein anderer Tipp mehr erwartete
+Punkte hat – oft 1:1, weil gerundete xG häufig 1:1 enden; echte Spiele tun das seltener, und in der Rückrechnung oben hat
+dieser Tipp im Schnitt weniger Punkte gebracht als der Favorit mit 2:1.</p></section>"""
     return page("Kicktipp", body, "/kicktipp", meta)
 
 
