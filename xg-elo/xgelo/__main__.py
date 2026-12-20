@@ -66,8 +66,40 @@ def cmd_update(args) -> int:
         return _update(conn, args)
 
 
+def _label(season: int) -> str:
+    return f"{season}/{(season + 1) % 100:02d}"
+
+
+def gather(seasons: list[int], now: int, log=print) -> tuple[list, list[int], bool]:
+    """Rows for `seasons` from every free source, best first: Understat, for what it
+    did not deliver Understat's copies in the web archive, and for the running season
+    without live data the OpenLigaDB fixture list (real results, no xG). Returns
+    (rows, seasons without Understat data, whether the fixture list was loaded)."""
+    from .sources import openligadb, understat, wayback
+    rows, failed = understat.import_seasons(seasons, log=log)
+    if failed and config.USE_WAYBACK:
+        log("Understat lieferte " + ", ".join(map(_label, failed)) + " nicht – versuche Kopien im Webarchiv.")
+        archived, failed = wayback.import_seasons(failed, log=log)
+        rows += archived
+    live_now = any(r.season == now and r.source == "understat" for r in rows)
+    schedule = False
+    if now in seasons and not live_now and config.USE_OPENLIGADB_FIXTURES:
+        try:
+            fixtures = openligadb.parse_matches(openligadb.fetch_matches(now), now)
+        except Exception as exc:   # network or format: the other rows still count
+            log(f"OpenLigaDB-Spielplan {_label(now)} nicht verfügbar: {exc}")
+        else:
+            # The archive copy is weeks old: its open games give way to the current
+            # fixture list, its played games (with xG) stay.
+            rows = [r for r in rows if r.season != now or r.is_result] + fixtures
+            played = sum(f.goals_home is not None for f in fixtures)
+            log(f"OpenLigaDB {_label(now)}: Spielplan mit {len(fixtures)} Spielen, {played} davon gespielt "
+                "(echte Tore, ohne xG)")
+            schedule = True
+    return rows, failed, schedule
+
+
 def _update(conn, args) -> int:
-    from .sources import understat
     db.init(conn)
     now = current_season()
     if args.seasons:
@@ -76,10 +108,10 @@ def _update(conn, args) -> int:
         seasons = list(range(config.FIRST_SEASON, now + 1))
     else:
         seasons = update_seasons(conn, now, date.today().month)
-    rows, failed = understat.import_seasons(seasons)
+    rows, failed, schedule = gather(seasons, now)
     if not rows:
-        print("Keine Daten von Understat erhalten – Datenbank unverändert. Netzwerk/Erreichbarkeit von "
-              "understat.com prüfen oder Daten per 'import-csv' laden.", file=sys.stderr)
+        print("Keine Daten erhalten – Datenbank unverändert. Erreichbarkeit von understat.com, "
+              "web.archive.org und api.openligadb.de prüfen oder Daten per 'import-csv' laden.", file=sys.stderr)
         return 2
     with db.transaction(conn):
         stats = store_matches(conn, rows)
@@ -90,8 +122,13 @@ def _update(conn, args) -> int:
     _fetch_second_division(conn, print)
     engine.compute(conn)
     if failed:
-        print("Nicht geladen: " + ", ".join(f"{s}/{(s + 1) % 100:02d}" for s in failed)
-              + " – fehlende Saisons holt der nächste Lauf nach.", file=sys.stderr)
+        rest = [s for s in failed if not (s == now and schedule)]
+        if now in failed and schedule:
+            print(f"{_label(now)}: keine xG-Quelle erreichbar, Spielplan und echte Ergebnisse von OpenLigaDB "
+                  "geladen. Fehlende xG mit 'python3 -m xgelo xg' oder 'import-csv' nachtragen.", file=sys.stderr)
+        if rest:
+            print("Nicht geladen: " + ", ".join(map(_label, rest))
+                  + " – fehlende Saisons holt der nächste Lauf nach.", file=sys.stderr)
         return 1
     return 0
 
@@ -126,14 +163,40 @@ def cmd_probe(args) -> int:
 
 def cmd_import_csv(args) -> int:
     from .sources import csvsource
-    skipped: list[int] = []
-    rows = csvsource.parse_csv(csvsource.read_text(args.file), source=args.source, skipped=skipped)
-    if skipped:
-        lines = ", ".join(map(str, skipped[:10])) + (" …" if len(skipped) > 10 else "")
-        print(f"{len(skipped)} Zeile(n) ohne lesbares Datum oder Verein übersprungen (Zeile {lines})",
-              file=sys.stderr)
-    if not rows:
-        raise RuntimeError(f"Keine Spiele in {args.file} gefunden")
+    from .sources.http import Client
+    mapping = csvsource.parse_mapping(args.map)
+    client = Client()
+    rows = []
+    for name in args.files:
+        skipped: list[int] = []
+        report: dict = {}
+        found = csvsource.parse_csv(csvsource.read_text(name, client), source=args.source,
+                                    skipped=skipped, mapping=mapping, report=report)
+        if skipped:
+            lines = ", ".join(map(str, skipped[:10])) + (" …" if len(skipped) > 10 else "")
+            what = "Datum, Verein oder Heim/Auswärts" if report.get("layout") == "team" else "Datum oder Verein"
+            print(f"{name}: {len(skipped)} Zeile(n) ohne lesbares {what} übersprungen (Zeile {lines})",
+                  file=sys.stderr)
+        if report.get("other_leagues"):
+            other = report["other_leagues"]
+            labels = ", ".join(sorted(other, key=other.get, reverse=True)[:6])
+            print(f"{name}: {sum(other.values())} Zeile(n) anderer Wettbewerbe übersprungen ({labels})",
+                  file=sys.stderr)
+        if report.get("no_xg"):
+            print(f"{name}: {report['no_xg']} Zeile(n) ohne xG übersprungen (noch nicht gespielt "
+                  "oder ohne Daten)", file=sys.stderr)
+        if report.get("unpaired"):
+            print(f"{name}: {report['unpaired']} Zeile(n) ohne eindeutige Gegenseite übersprungen "
+                  "(gleicher Anstoß, xG = xGA des Gegners)", file=sys.stderr)
+        if report.get("layout") == "team" and found:
+            print(f"{name}: eine Zeile je Verein und Spiel – {len(found)} Spiel"
+                  f"{'' if len(found) == 1 else 'e'} daraus gebildet")
+        if not found:
+            raise RuntimeError(f"Keine Spiele in {name} gefunden")
+        if len(args.files) > 1:
+            played = sum(r.is_result for r in found)
+            print(f"{name}: {len(found)} Spiel{'' if len(found) == 1 else 'e'}, {played} mit xG")
+        rows.extend(found)
     with closing(db.connect(args.db)) as conn:
         db.init(conn)
         with db.transaction(conn):
@@ -213,6 +276,9 @@ def _status(conn, path) -> int:
     if fresh["stale"]:
         print(f"WARNUNG: Daten nicht aktuell – {fresh['overdue']} Spiele seit {fresh['overdue_since'][:10]} "
               f"ohne xG, letzter erfolgreicher Abruf: {fresh['imported_at'] or 'nie'}")
+    elif fresh["unrated"]:
+        print(f"WARNUNG: {fresh['unrated']} gespielte Spiele seit {fresh['unrated_since'][:10]} ohne xG "
+              "(keine xG-Quelle erreichbar) – nachtragen mit 'python3 -m xgelo xg' oder 'import-csv'.")
     for w in db.get_meta(conn, "warnings", []) or []:
         print("WARNUNG:", w)
     rep = queries.forecast_report(conn)
@@ -224,6 +290,47 @@ def _status(conn, path) -> int:
               f"(ohne Elo {t.rps_base:.3f}, {t.rps_gain:+.0%})")
     for row in queries.ranking(conn)[:10]:
         print(f"{row['rank']:>2}. {row['name']:<28} {row['elo']:7.1f}")
+    return 0
+
+
+def cmd_xg(args) -> int:
+    """xG by hand: one game straight from the command line, or every played game
+    without xG one after another."""
+    from . import manual
+    season = args.season or current_season()
+    with closing(db.connect(args.db)) as conn:
+        db.init(conn)
+        if args.values:
+            if len(args.values) != 4:
+                raise RuntimeError("Erwartet: HEIM GAST XG_HEIM XG_GAST, z. B. xg Bayern Dortmund 1,8 0,6")
+            home, away, xg_home, xg_away = args.values
+            pair = manual.parse_pair(f"{xg_home} {xg_away}")
+            if pair is None:
+                raise RuntimeError(f"xG „{xg_home}“ und „{xg_away}“ nicht lesbar – zwei Zahlen von 0 bis "
+                                   f"{manual.MAX_XG:g}, z. B. 1,8 0,6")
+            row = manual.find_match(conn, season, home, away)
+            before = (f" (vorher {row['xg_home']:.2f}:{row['xg_away']:.2f}, Quelle {row['source']})"
+                      if row["is_result"] else "")
+            with db.transaction(conn):
+                manual.set_xg(conn, row["id"], *pair)
+            print(f"{manual.describe(row)}  xG {pair[0]:.2f}:{pair[1]:.2f} eingetragen{before}")
+            entered = 1
+        else:
+            rows = manual.played_without_xg(conn, season=None if args.all_seasons else season)
+            if not rows:
+                print("Alle gespielten Spiele haben xG-Werte.")
+                return 0
+            if args.list:
+                for row in rows:
+                    print(manual.describe(row))
+                return 0
+            if not sys.stdin.isatty():
+                raise RuntimeError("Die Abfrage Spiel für Spiel braucht ein Terminal. Ohne Terminal: "
+                                   "xg HEIM GAST XG_HEIM XG_GAST oder import-csv")
+            entered = manual.ask(conn, rows)
+            print(f"{entered} Spiel{'' if entered == 1 else 'e'} eingetragen.")
+        if entered and not args.no_compute:
+            engine.compute(conn)
     return 0
 
 
@@ -265,11 +372,20 @@ def main(argv=None) -> int:
     pr = sub.add_parser("probe", help="Understat testen, ohne etwas zu speichern")
     pr.add_argument("--season", type=int, help="Startjahr, Standard: aktuelle Saison")
     pr.set_defaults(fn=cmd_probe)
-    c = sub.add_parser("import-csv", help="xG-Daten aus CSV importieren")
-    c.add_argument("file")
+    c = sub.add_parser("import-csv", help="xG-Daten aus CSV-Dateien oder -Links importieren")
+    c.add_argument("files", nargs="+", metavar="DATEI_ODER_LINK")
     c.add_argument("--source", default="csv")
+    c.add_argument("--map", help="Spalten von Hand zuordnen, z. B. \"xg_home=Heim xG,xg_away=Gast xG\"")
     c.add_argument("--no-compute", action="store_true")
     c.set_defaults(fn=cmd_import_csv)
+    x = sub.add_parser("xg", help="xG von Hand eintragen (gespielte Spiele ohne xG)")
+    x.add_argument("values", nargs="*", metavar="HEIM GAST XG_HEIM XG_GAST",
+                   help="ein Spiel direkt, z. B. Bayern Dortmund 1,8 0,6; ohne Angabe: Abfrage Spiel für Spiel")
+    x.add_argument("--season", type=int, help="Startjahr, Standard: aktuelle Saison")
+    x.add_argument("--all-seasons", action="store_true", help="auch ältere Saisons abfragen")
+    x.add_argument("--list", action="store_true", help="nur auflisten, nichts abfragen")
+    x.add_argument("--no-compute", action="store_true")
+    x.set_defaults(fn=cmd_xg)
     sub.add_parser("compute", help="Ratings neu berechnen").set_defaults(fn=cmd_compute)
     b = sub.add_parser("backup", help="Sicherung der Datenbank (eine pro Tag)")
     b.add_argument("--dir", help=f"Zielverzeichnis, Standard: {config.BACKUP_DIR}")

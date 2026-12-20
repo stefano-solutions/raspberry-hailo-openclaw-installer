@@ -1,0 +1,411 @@
+"""Free sources while Understat is down: copies in the web archive, the OpenLigaDB
+fixture list, and xG entered by hand - against local stand-ins, never the internet."""
+
+import contextlib
+import http.server
+import io
+import json
+import os
+import tempfile
+import threading
+import unittest
+import urllib.parse
+from datetime import datetime, timezone
+from unittest import mock
+
+from xgelo import __main__ as cli
+from xgelo import config, db, manual
+from xgelo.sources import MatchRow, openligadb, store_matches, understat, wayback
+from xgelo.web import queries, render
+from tests import synthetic
+from tests.test_http import direct_client
+
+HOLDING = b"<!doctype html><html><body><h1>We will come back soon</h1></body></html>"
+
+
+def understat_dates(rows, played_until=None):
+    out = []
+    for n, r in enumerate(rows):
+        played = r.is_result and (played_until is None or n < played_until)
+        out.append({"id": f"{r.season}{n:04d}", "isResult": played,
+                    "datetime": r.kickoff, "h": {"title": r.home_name}, "a": {"title": r.away_name},
+                    "xG": {"h": str(r.xg_home), "a": str(r.xg_away)} if played else {"h": None, "a": None},
+                    "goals": {"h": str(r.goals_home), "a": str(r.goals_away)} if played else {"h": None, "a": None}})
+    return out
+
+
+def embedded_page(dates) -> bytes:
+    raw = json.dumps(dates).encode("utf-8").decode("latin-1")
+    escaped = "".join(f"\\x{ord(c):02X}" if c in "[]{}\"'" else c for c in raw)
+    return f"<html><script>var datesData = JSON.parse('{escaped}');</script></html>".encode("latin-1")
+
+
+def openligadb_matches(rows, first_id=50000):
+    out = []
+    for n, r in enumerate(rows):
+        day, time = r.kickoff.split(" ")
+        out.append({"matchID": first_id + n, "matchDateTimeUTC": f"{day}T{time}Z",
+                    "matchDateTime": f"{day}T{time}", "team1": {"teamName": r.home_name},
+                    "team2": {"teamName": r.away_name}, "matchIsFinished": True,
+                    "matchResults": [
+                        {"resultTypeID": 1, "resultOrderID": 1, "pointsTeam1": 0, "pointsTeam2": 0},
+                        {"resultTypeID": 2, "resultOrderID": 2, "pointsTeam1": r.goals_home,
+                         "pointsTeam2": r.goals_away}]})
+    return out
+
+
+class _Free(http.server.BaseHTTPRequestHandler):
+    """Stand-in for understat.com (down), web.archive.org and api.openligadb.de."""
+    pages: dict = {}     # path -> (status, content type, body)
+    cdx: dict = {}       # archived address -> [[timestamp, original], ...]
+    copies: dict = {}    # (timestamp, original) -> body
+    hits: list = []
+
+    def do_GET(self):
+        self.hits.append(self.path)
+        parts = urllib.parse.urlsplit(self.path)
+        if parts.path == "/cdx/search/cdx":
+            query = dict(urllib.parse.parse_qsl(parts.query))
+            rows = self.cdx.get(query.get("url"), [])
+            answer = (200, "application/json", json.dumps([["timestamp", "original"], *rows] if rows else []).encode())
+        elif self.path.startswith("/web/"):
+            stamp, _, original = self.path[len("/web/"):].partition("id_/")
+            body = self.copies.get((stamp, original))
+            answer = (200, "text/html", body) if body is not None else (404, "text/plain", b"")
+        else:
+            answer = self.pages.get(self.path, (404, "text/plain", b""))
+        status, kind, body = answer
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+def setUpModule():
+    global SERVER, BASE
+    SERVER = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Free)
+    threading.Thread(target=SERVER.serve_forever, daemon=True).start()
+    BASE = f"http://127.0.0.1:{SERVER.server_address[1]}"
+
+
+def tearDownModule():
+    SERVER.shutdown()
+    SERVER.server_close()
+
+
+def quiet_client():
+    return direct_client(sleep=lambda s: None)
+
+
+class OpenLigaDbTest(unittest.TestCase):
+    def test_fixture_list_with_real_results_but_no_xg(self):
+        data = [
+            {"matchID": 1, "matchDateTimeUTC": "2026-12-13T14:30:00Z", "matchIsFinished": True,
+             "team1": {"teamName": "FC Bayern München"}, "team2": {"teamName": "Borussia Dortmund"},
+             "matchResults": [{"resultTypeID": 2, "resultOrderID": 2, "pointsTeam1": 2, "pointsTeam2": 1},
+                              {"resultTypeID": 1, "resultOrderID": 1, "pointsTeam1": 1, "pointsTeam2": 0}]},
+            {"matchID": 2, "matchDateTime": "2026-12-20T15:30:00", "matchIsFinished": False,
+             "team1": {"teamName": "1. FC Köln"}, "team2": {"teamName": "Hamburger SV"}, "matchResults": []},
+            {"matchID": 3, "matchDateTimeUTC": "2026-12-21T16:30:00Z", "team1": {"teamName": ""},
+             "team2": {"teamName": "SC Freiburg"}},
+            "kaputt",
+        ]
+        rows = openligadb.parse_matches(data, 2026)
+        self.assertEqual([r.id for r in rows], ["oldb:1", "oldb:2"])
+        self.assertEqual((rows[0].kickoff, rows[0].goals_home, rows[0].goals_away), ("2026-12-13 14:30:00", 2, 1))
+        self.assertFalse(rows[0].is_result)
+        self.assertIsNone(rows[0].xg_home)
+        self.assertEqual(rows[1].kickoff, "2026-12-20 14:30:00")   # German time to UTC
+        self.assertEqual((rows[1].goals_home, rows[1].goals_away), (None, None))
+        with self.assertRaises(RuntimeError):
+            openligadb.parse_matches({"error": "x"}, 2026)
+
+    def test_fetch(self):
+        _Free.pages = {"/getmatchdata/bl1/2026": (200, "application/json", b"[]")}
+        with mock.patch.object(openligadb, "BASE", BASE):
+            with self.assertRaises(RuntimeError):     # empty list: no schedule
+                openligadb.fetch_matches(2026, quiet_client())
+            _Free.pages["/getmatchdata/bl1/2026"] = (200, "application/json", json.dumps(
+                openligadb_matches(synthetic.all_rows(2014)[:3])).encode())
+            self.assertEqual(len(openligadb.fetch_matches(2026, quiet_client())), 3)
+
+
+class WaybackTest(unittest.TestCase):
+    def setUp(self):
+        _Free.pages, _Free.cdx, _Free.copies, _Free.hits = {}, {}, {}, []
+        self.season = [r for r in synthetic.all_rows(2014)]
+        self.data = "https://understat.com/getLeagueData/Bundesliga/2014"
+        self.page = "https://understat.com/league/Bundesliga/2014"
+
+    def fetch(self):
+        with mock.patch.object(wayback, "ARCHIVE", BASE):
+            return wayback.fetch_season(2014, quiet_client(), sleep=lambda s: None)
+
+    def test_newest_copy_with_a_match_list_wins(self):
+        _Free.cdx[self.data] = [["20250601000000", self.data], ["20261120000000", self.data]]
+        _Free.copies[("20261120000000", self.data)] = HOLDING          # after the shutdown
+        _Free.copies[("20250601000000", self.data)] = json.dumps({"dates": understat_dates(self.season)}).encode()
+        dates, stamp = self.fetch()
+        self.assertEqual((len(dates), stamp), (306, "20250601000000"))
+        tried = [h for h in _Free.hits if h.startswith("/web/")]
+        self.assertEqual(len(tried), 2)
+        self.assertIn("20261120000000", tried[0])                     # newest first
+
+    def test_older_page_copy_with_embedded_data(self):
+        _Free.cdx[self.page] = [["20190801000000", self.page]]
+        _Free.copies[("20190801000000", self.page)] = embedded_page(understat_dates(self.season))
+        dates, stamp = self.fetch()
+        self.assertEqual((len(dates), stamp), (306, "20190801000000"))
+
+    def test_copy_with_more_played_games_wins(self):
+        _Free.cdx[self.data] = [["20251001000000", self.data]]
+        _Free.copies[("20251001000000", self.data)] = json.dumps(
+            {"dates": understat_dates(self.season, played_until=100)}).encode()
+        _Free.cdx[self.page] = [["20150601000000", self.page]]
+        _Free.copies[("20150601000000", self.page)] = embedded_page(understat_dates(self.season))
+        dates, stamp = self.fetch()
+        self.assertEqual(stamp, "20150601000000")
+        self.assertEqual(sum(d["isResult"] for d in dates), 306)
+
+    def test_nothing_usable(self):
+        _Free.cdx[self.data] = [["20261120000000", self.data]]
+        _Free.copies[("20261120000000", self.data)] = HOLDING
+        with self.assertRaises(RuntimeError):
+            self.fetch()
+
+    def test_import_labels_the_source_and_reports_the_copy(self):
+        _Free.cdx[self.data] = [["20250601000000", self.data]]
+        _Free.copies[("20250601000000", self.data)] = json.dumps({"dates": understat_dates(self.season)}).encode()
+        log = []
+        with mock.patch.object(wayback, "ARCHIVE", BASE):
+            rows, failed = wayback.import_seasons([2014, 2015], log=log.append, client=quiet_client(),
+                                                  sleep=lambda s: None)
+        self.assertEqual((len(rows), failed), (306, [2015]))
+        self.assertEqual({r.source for r in rows}, {"understat-archiv"})
+        self.assertTrue(all(r.id.startswith("us:") for r in rows))
+        self.assertIn("Webarchiv 2014/15: Understat-Kopie vom 01.06.2025, 306 Spiele, 306 mit xG", log)
+        self.assertTrue(any(line.startswith("Webarchiv 2015/16:") for line in log))
+
+
+class UpdateWithoutUnderstatTest(unittest.TestCase):
+    """`xgelo update` with understat.com down: old seasons from the archive, the
+    running one from an archive copy (first half) plus the OpenLigaDB fixture list."""
+
+    def setUp(self):
+        _Free.pages, _Free.cdx, _Free.copies, _Free.hits = {}, {}, {}, []
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.tmp.name, "f.sqlite")
+        by_season: dict = {}
+        for r in synthetic.all_rows(2016):
+            by_season.setdefault(r.season, []).append(r)
+        self.by_season = by_season
+        for season, rows in by_season.items():
+            address = f"https://understat.com/getLeagueData/Bundesliga/{season}"
+            stamp = f"{season + 1}0701000000" if season < 2016 else "20161101000000"
+            _Free.cdx[address] = [[stamp, address]]
+            dates = understat_dates(rows, played_until=None if season < 2016 else 153)
+            _Free.copies[(stamp, address)] = json.dumps({"dates": dates}).encode()
+        _Free.pages["/getmatchdata/bl1/2016"] = (200, "application/json",
+                                                 json.dumps(openligadb_matches(by_season[2016])).encode())
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_cli(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(understat, "BASE", BASE), \
+                mock.patch.object(wayback, "ARCHIVE", BASE), \
+                mock.patch.object(openligadb, "BASE", BASE), \
+                mock.patch.object(understat, "Client", quiet_client), \
+                mock.patch.object(wayback, "Client", quiet_client), \
+                mock.patch.object(openligadb, "Client", quiet_client), \
+                mock.patch.object(understat, "time", mock.Mock()), \
+                mock.patch.object(wayback, "time", mock.Mock()), \
+                mock.patch.object(openligadb, "fetch_second_division_table", side_effect=RuntimeError("offline")), \
+                mock.patch.object(cli, "current_season", return_value=2016), \
+                mock.patch.object(config, "FIRST_SEASON", 2014), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(["--db", self.path, *argv])
+        return code, out.getvalue() + err.getvalue()
+
+    def counts(self):
+        conn = db.connect(self.path, readonly=True)
+        try:
+            return {tuple(r)[:3]: r[3] for r in conn.execute(
+                "SELECT season, source, is_result, COUNT(*) FROM matches GROUP BY 1, 2, 3 ORDER BY 1, 2, 3")}
+        finally:
+            conn.close()
+
+    def test_free_sources_fill_in_for_understat(self):
+        code, text = self.run_cli("update")
+        self.assertEqual(code, 0, text)
+        self.assertIn("versuche Kopien im Webarchiv", text)
+        self.assertIn("Webarchiv 2014/15: Understat-Kopie vom 01.07.2015, 306 Spiele, 306 mit xG", text)
+        self.assertIn("Webarchiv 2016/17: Understat-Kopie vom 01.11.2016, 306 Spiele, 153 mit xG", text)
+        self.assertIn("OpenLigaDB 2016/17: Spielplan mit 306 Spielen, 306 davon gespielt", text)
+        self.assertEqual(self.counts(), {
+            (2014, "understat-archiv", 1): 306, (2015, "understat-archiv", 1): 306,
+            (2016, "openligadb", 0): 153, (2016, "understat-archiv", 1): 153})
+
+        conn = db.connect(self.path, readonly=True)
+        try:
+            fresh = queries.freshness(conn)
+            self.assertEqual((fresh["unrated"], fresh["stale"]), (153, False))
+            html = render.page("Test", "", "/", {"freshness": fresh})
+            self.assertIn("xG fehlen:", html)
+            self.assertIn("153 gespielte Spiele", html)
+            self.assertEqual(queries.fixtures(conn), [])   # played games are no fixtures, xG or not
+            waiting = conn.execute("SELECT id, goals_home, goals_away FROM matches WHERE source = 'openligadb' "
+                                   "ORDER BY kickoff, id LIMIT 1").fetchone()
+            page_html = render.match_page(conn, {}, waiting["id"])
+            self.assertIn(f"gespielt {waiting['goals_home']}:{waiting['goals_away']}, xG fehlen noch", page_html)
+            self.assertEqual(len(queries.matches(conn, season=2016, played=False)), 153)
+            open_game = conn.execute("SELECT m.home, m.away FROM matches m WHERE m.source = 'openligadb' "
+                                     "ORDER BY m.kickoff, m.id LIMIT 1").fetchone()
+        finally:
+            conn.close()
+
+        # one game by hand; a second run keeps it and adds nothing twice
+        code, text = self.run_cli("xg", open_game["home"], open_game["away"], "1,8", "0,6", "--season", "2016")
+        self.assertEqual(code, 0, text)
+        self.assertIn("xG 1.80:0.60 eingetragen", text)
+        code, text = self.run_cli("update")
+        self.assertEqual(code, 0, text)
+        self.assertIn("Import: 0 neu, 0 geändert, 459 unverändert", text)   # no back and forth
+        counts = self.counts()
+        self.assertEqual(counts[(2016, "manuell", 1)], 1)
+        self.assertEqual(counts[(2016, "openligadb", 0)], 152)
+        self.assertEqual(sum(v for (season, _s, _r), v in counts.items() if season == 2016), 306)
+
+    def test_every_source_down(self):
+        _Free.cdx, _Free.pages = {}, {}
+        code, text = self.run_cli("update")
+        self.assertEqual(code, 2)
+        self.assertIn("Keine Daten erhalten", text)
+
+    def test_switches_off(self):
+        with mock.patch.object(config, "USE_WAYBACK", False), \
+                mock.patch.object(config, "USE_OPENLIGADB_FIXTURES", False):
+            code, text = self.run_cli("update")
+        self.assertEqual(code, 2)
+        self.assertFalse([h for h in _Free.hits if h.startswith(("/cdx", "/web", "/getmatchdata"))])
+
+
+class ManualTest(unittest.TestCase):
+    def setUp(self):
+        self.conn = db.connect(":memory:")
+        db.init(self.conn)
+        games = [("oldb:1", "2026-12-12 14:30:00", "FC Bayern München", "Borussia Dortmund", 2, 1),
+                 ("oldb:2", "2026-12-13 16:30:00", "1. FC Köln", "Hamburger SV", 0, 0),
+                 ("oldb:3", "2026-12-14 18:30:00", "SC Freiburg", "VfB Stuttgart", None, None),
+                 ("oldb:4", "2099-01-01 14:30:00", "RB Leipzig", "FC Augsburg", None, None)]
+        with db.transaction(self.conn):
+            store_matches(self.conn, [MatchRow(id=i, season=2026, kickoff=k, home_name=h, away_name=a,
+                                               is_result=False, xg_home=None, xg_away=None, goals_home=gh,
+                                               goals_away=ga, source="openligadb") for i, k, h, a, gh, ga in games])
+        self.now = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+
+    def tearDown(self):
+        self.conn.close()
+
+    def test_pairs(self):
+        for text, pair in (("1,8 0,6", (1.8, 0.6)), ("1.8:0.6", (1.8, 0.6)), ("1,8-0,6", (1.8, 0.6)),
+                           ("1.8,0.6", (1.8, 0.6)), ("2 1", (2.0, 1.0)), (" 0,35 / 2,4 ", (0.35, 2.4))):
+            self.assertEqual(manual.parse_pair(text), pair, text)
+        for text in ("", "1,8", "1,8,0,6", "a b", "-1 2", "16 0", "1 2 3"):
+            self.assertIsNone(manual.parse_pair(text), text)
+
+    def test_played_games_without_xg(self):
+        rows = manual.played_without_xg(self.conn, self.now)
+        self.assertEqual([r["id"] for r in rows], ["oldb:1", "oldb:2", "oldb:3"])   # not the future one
+        self.assertEqual(manual.describe(rows[0]), "Sa 12.12.2026 15:30  FC Bayern München – Borussia Dortmund  (2:1)")
+
+    def test_asking_game_by_game(self):
+        answers = iter(["", "kaputt", "0,9 1,4", "q"])
+        out = []
+        rows = manual.played_without_xg(self.conn, self.now)
+        entered = manual.ask(self.conn, rows, read=lambda prompt: next(answers), write=out.append)
+        self.assertEqual(entered, 1)
+        row = self.conn.execute("SELECT is_result, xg_home, xg_away, source FROM matches WHERE id = 'oldb:2'").fetchone()
+        self.assertEqual(tuple(row), (1, 0.9, 1.4, "manuell"))
+        self.assertTrue(any("nicht verstanden" in line for line in out))
+        self.assertEqual(self.conn.execute("SELECT SUM(is_result) FROM matches").fetchone()[0], 1)
+
+    def test_a_late_fixture_list_keeps_the_values(self):
+        manual.set_xg(self.conn, "oldb:1", 2.2, 0.7)
+        again = MatchRow(id="oldb:1", season=2026, kickoff="2026-12-12 14:30:00", home_name="FC Bayern München",
+                         away_name="Borussia Dortmund", is_result=False, xg_home=None, xg_away=None,
+                         goals_home=2, goals_away=1, source="openligadb")
+        self.assertEqual(store_matches(self.conn, [again])["unchanged"], 1)
+        understat_row = MatchRow(id="us:99", season=2026, kickoff="2026-12-12 14:30:00", home_name="Bayern Munich",
+                                 away_name="Dortmund", is_result=True, xg_home=2.31, xg_away=0.66,
+                                 goals_home=2, goals_away=1, source="understat")
+        store_matches(self.conn, [understat_row])   # Understat back: its numbers replace the typed ones
+        row = self.conn.execute("SELECT xg_home, source FROM matches WHERE id = 'oldb:1'").fetchone()
+        self.assertEqual(tuple(row), (2.31, "understat"))
+
+    def test_find_match_errors(self):
+        self.assertEqual(manual.find_match(self.conn, 2026, "Bayern", "BVB")["id"], "oldb:1")
+        with self.assertRaises(RuntimeError) as cm:
+            manual.find_match(self.conn, 2026, "FC Phantasia", "BVB")
+        self.assertIn("unbekannt", str(cm.exception))
+        with self.assertRaises(RuntimeError) as cm:
+            manual.find_match(self.conn, 2026, "BVB", "Bayern")       # the return game is not in the list
+        self.assertIn("Kein Spiel Borussia Dortmund – FC Bayern München", str(cm.exception))
+
+
+class XgCommandTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.tmp.name, "x.sqlite")
+        conn = db.connect(self.path)
+        try:
+            db.init(conn)
+            with db.transaction(conn):
+                store_matches(conn, [MatchRow(id="oldb:1", season=2026, kickoff="2026-12-12 14:30:00",
+                                              home_name="FC Bayern München", away_name="Borussia Dortmund",
+                                              is_result=False, xg_home=None, xg_away=None, goals_home=2,
+                                              goals_away=1, source="openligadb")])
+        finally:
+            conn.close()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_cli(self, *argv, tty=False):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(cli, "current_season", return_value=2026), \
+                mock.patch("sys.stdin", mock.Mock(isatty=lambda: tty)), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(["--db", self.path, *argv])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_list_and_errors(self):
+        code, out, _ = self.run_cli("xg", "--list")
+        self.assertEqual(code, 0)
+        self.assertIn("FC Bayern München – Borussia Dortmund  (2:1)", out)
+        code, _, err = self.run_cli("xg")
+        self.assertEqual(code, 2)
+        self.assertIn("braucht ein Terminal", err)
+        code, _, err = self.run_cli("xg", "Bayern", "Dortmund", "1,8")
+        self.assertEqual(code, 2)
+        self.assertIn("Erwartet: HEIM GAST XG_HEIM XG_GAST", err)
+        code, _, err = self.run_cli("xg", "Bayern", "Dortmund", "viel", "0,6")
+        self.assertEqual(code, 2)
+        self.assertIn("nicht lesbar", err)
+
+    def test_correction_names_the_old_value(self):
+        code, out, err = self.run_cli("xg", "Bayern", "Dortmund", "1,8", "0,6", "--no-compute")
+        self.assertEqual(code, 0, err)
+        code, out, err = self.run_cli("xg", "Bayern", "Dortmund", "1,9", "0,6", "--no-compute")
+        self.assertIn("vorher 1.80:0.60, Quelle manuell", out)
+        code, out, _ = self.run_cli("xg", "--list")
+        self.assertIn("Alle gespielten Spiele haben xG-Werte.", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -149,6 +149,13 @@ def page(title: str, body: str, active: str, meta: dict) -> str:
                  f'{date_de(last[:10], False) if last else "nie"}. Die Ursache steht im Protokoll: '
                  '<code>journalctl -u xgelo-update -n 30</code> oder in der Ausgabe von '
                  '<code>xgelo run</code>.</div>')
+    elif fresh.get("unrated"):
+        n = fresh["unrated"]
+        warn += (f'<div class="warn"><b>xG fehlen:</b> {n} gespielte{"s" if n == 1 else ""} '
+                 f'{"Spiel" if n == 1 else "Spiele"} seit {date_de(fresh["unrated_since"][:10], False)} '
+                 f'{"hat" if n == 1 else "haben"} noch keine xG-Werte, weil keine xG-Quelle erreichbar ist. '
+                 'Sie fließen erst in die Wertung ein, wenn die Werte da sind: nachtragen mit '
+                 '<code>python3 -m xgelo xg</code> oder per CSV-Import.</div>')
     if fresh.get("missing"):
         one = len(fresh["missing"]) == 1
         warn += (f'<div class="warn"><b>Daten unvollständig:</b> {"Die Saison" if one else "Die Saisons"} '
@@ -213,7 +220,7 @@ def ranking_page(conn, meta: dict, raw: str | None) -> str:
              '<th class="n" title="Änderung durch das letzte Spiel">±</th><th class="n opt" title="Offensivität: '
              'Abweichung der Torsumme vom Erwartungswert">Tilt</th><th class="opt">Verlauf</th></tr></thead><tbody>'
              + "".join(trs) + "</tbody></table>")
-    fixtures = [m for m in queries.matches(conn, played=False) if m["p_home"] is not None][:9]
+    fixtures = queries.fixtures(conn)[:9]
     fx = []
     for m in fixtures:
         fx.append(f'<li><a href="/spiel/{h(m["id"])}"><span class="when">{date_de(m["kickoff"])}</span>'
@@ -238,8 +245,10 @@ def _match_row(m: dict, focus: str | None = None) -> str:
     played = m["xr_home"] is not None
     home_cls = ' class="focus"' if focus == m["home"] else ""
     away_cls = ' class="focus"' if focus == m["away"] else ""
+    waiting = not played and m.get("goals_home") is not None and m.get("goals_away") is not None
+    hint = f' title="gespielt {m["goals_home"]}:{m["goals_away"]}, xG fehlen noch"' if waiting else ""
     res = (f'<a class="xres" href="/spiel/{h(m["id"])}">{m["xr_home"]}:{m["xr_away"]}</a>' if played
-           else f'<a class="xres open" href="/spiel/{h(m["id"])}">–:–</a>')
+           else f'<a class="xres open" href="/spiel/{h(m["id"])}"{hint}>–:–</a>')
     d = m["delta"] if played else None
     if focus and played and focus == m["away"]:
         d = -d
@@ -435,8 +444,11 @@ def match_page(conn, meta: dict, match_id: str) -> str | None:
     season_rows = queries.with_matchdays(queries.matches(conn, season=m["season"]))
     md = next((r["matchday"] for r in season_rows if r["id"] == m["id"]), None)
     played = m["xr_home"] is not None
+    waiting = not played and m["goals_home"] is not None and m["goals_away"] is not None
+    status = (f'gespielt {m["goals_home"]}:{m["goals_away"]}, xG fehlen noch' if waiting
+              else "noch nicht gespielt")
     score = (f'<div class="res">{m["xr_home"]}<span>:</span>{m["xr_away"]}<small>xG-Ergebnis</small></div>' if played
-             else '<div class="res open">–<span>:</span>–<small>noch nicht gespielt</small></div>')
+             else f'<div class="res open">–<span>:</span>–<small>{status}</small></div>')
     head = f"""<section class="head"><h1>{h(m["home_name"])} – {h(m["away_name"])}</h1>
 <p class="sub">{date_de(m["kickoff"])} · {md}. Spieltag · Saison {season_label(m["season"])}</p></section>
 <div class="scoreboard"><div class="side">{team_link(m["home"], m["home_name"])}<b>xG {xg(m["xg_home"])}</b>
@@ -476,7 +488,7 @@ Elo-Erwartung {pct(m["e_home"])}<br>Wahrscheinlichste xG-Ergebnisse: {top}</p></
 
 
 def fixtures_page(conn, meta: dict) -> str:
-    rows = [m for m in queries.matches(conn, played=False) if m["p_home"] is not None]
+    rows = queries.fixtures(conn)
     head = ('<thead><tr><th>Datum</th><th>Heim</th><th>Gast</th><th class="n">Elo %</th><th class="n">1</th>'
             '<th class="n">X</th><th class="n">2</th>'
             + "".join(f'<th class="n r">{a}:{b}</th>' for a in BUCKETS for b in BUCKETS) + "</tr></thead>")

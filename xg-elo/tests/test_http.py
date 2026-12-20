@@ -269,6 +269,8 @@ class UpdateCommandTest(unittest.TestCase):
                 mock.patch.object(openligadb, "fetch_second_division_table", side_effect=RuntimeError("offline")), \
                 mock.patch.object(cli, "current_season", return_value=2016), \
                 mock.patch.object(config, "FIRST_SEASON", 2014), \
+                mock.patch.object(config, "USE_WAYBACK", False), \
+                mock.patch.object(config, "USE_OPENLIGADB_FIXTURES", False), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = cli.main(["--db", self.path, "update"])
         conn = db.connect(self.path, readonly=True)

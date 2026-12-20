@@ -81,3 +81,9 @@ PORT = int(os.environ.get("XGELO_PORT", "8780"))
 
 USER_AGENT = "Mozilla/5.0 (compatible; xgelo/1.0)"
 HTTP_TIMEOUT = 30
+
+# Free fallbacks while understat.com does not answer: archived copies of Understat in
+# the Internet Archive (web.archive.org), and the Bundesliga fixture list with real
+# results from OpenLigaDB for the running season. "0" switches either off.
+USE_WAYBACK = os.environ.get("XGELO_WAYBACK", "1") != "0"
+USE_OPENLIGADB_FIXTURES = os.environ.get("XGELO_OPENLIGADB", "1") != "0"

@@ -28,7 +28,7 @@ Danach ist die Seite unter `http://<pi-adresse>:8780/` erreichbar.
 | Unit | Aufgabe |
 |---|---|
 | `xgelo.service` | Webseite (`python3 -m xgelo serve`) |
-| `xgelo-update.service` | Sicherung der Datenbank, dann xG von Understat holen und alles neu berechnen |
+| `xgelo-update.service` | Sicherung der Datenbank, dann xG holen (Understat, sonst Webarchiv; Spielplan von OpenLigaDB) und alles neu berechnen |
 | `xgelo-update.timer` | startet das Update täglich um 07:20 und 23:40 |
 
 Weitere Optionen: `--no-import` (ohne ersten Import), `--check` (vorher Tests laufen
@@ -40,11 +40,14 @@ Die Datenbank liegt in `~/.local/share/xgelo/xgelo.sqlite`, die täglichen Siche
 `./deploy/install.sh`. Das schreibt die Units neu, holt die aktuellen Daten, rechnet alles
 neu und startet die Webseite neu. Datenbank, Sicherungen und `xgelo.env` bleiben erhalten.
 
-Hängt die Aktualisierung (Understat nicht erreichbar oder Format geändert), zeigt jede
+Hängt die Aktualisierung (keine Quelle erreichbar oder Format geändert), zeigt jede
 Seite einen Hinweis „Daten nicht aktuell“. Das passiert, sobald Spiele seit über 36 Stunden
 ohne xG-Werte sind und der letzte erfolgreiche Abruf älter als 36 Stunden ist. Verlegte
 Spiele allein lösen ihn nicht aus. Die Ursache steht im Journal:
 `journalctl -u xgelo-update -n 30`.
+Kommt nur der Spielplan an (OpenLigaDB, ohne xG), heißt der Hinweis „xG fehlen“. Er nennt,
+wie viele gespielte Spiele noch auf ihre xG-Werte warten. Diese Spiele zählen erst, wenn
+die Werte da sind (siehe [Kostenlose Datenwege](#kostenlose-datenwege)).
 
 Ohne systemd (etwa in einem Container oder unter WSL) bricht `install.sh` mit einem
 Hinweis ab. Dann startet ein einziger Befehl Webseite und Aktualisierung zusammen:
@@ -94,7 +97,7 @@ Die Diagramme werden auf dem Server als SVG erzeugt. Ein kleines Skript zeigt be
 | `/api/duelle.csv` | Jeder gegen jeden: alle Paarungen mit 1-X-2 und `R:0-0` … `R:X-X` |
 | `/api/spiele.csv?saison=2024` | Spiele mit xG, xG-Ergebnis, Elo, HFA, 1X2, `R:0-0` … `R:X-X`, ΔElo |
 | `/api/vorschau.csv`, `/api/Fixtures` | Offene Partien mit 1X2 und `R:0-0` … `R:X-X` |
-| `/api/status.json` | Zeitpunkt von Berechnung und letztem Abruf, HFA, Hinweise, `stale`/`overdue_matches` (Aktualität), `missing_seasons` (noch nicht geladene Saisons) |
+| `/api/status.json` | Zeitpunkt von Berechnung und letztem Abruf, HFA, Hinweise, `stale`/`overdue_matches` (Aktualität), `missing_seasons` (noch nicht geladene Saisons), `played_without_xg` (gespielt, aber noch ohne xG) |
 
 ## Methodik
 
@@ -185,33 +188,107 @@ ausführen.
   beträgt, und versucht es erneut. Bleibt Understat dabei, verschiebt er die übrigen
   Saisons auf den nächsten Lauf.
   **Stand Dezember 2026:** understat.com ist seit dem 2. November 2026 nicht erreichbar,
-  und es gibt keine Aussage, ob die Seite zurückkommt. Bis dahin kommen die Daten über
-  den CSV-Import: die alten Saisons aus einer Kopie des Understat-Archivs, die laufende
-  Saison aus einer anderen Quelle.
-* **OpenLigaDB** (api.openligadb.de) liefert nur die 2.-Liga-Abschlusstabelle für
-  Saisonwechsel, die nicht kuratiert sind.
-* **CSV-Import** ist für jede andere xG-Quelle gedacht:
-  `python3 -m xgelo import-csv datei.csv`. Spalten: `date` (oder `kickoff`), `home`,
-  `away`, `xg_home`, `xg_away`, optional `goals_home`, `goals_away`, `id`, `is_result`,
-  `source`. Die üblichen Schreibweisen anderer Werkzeuge werden ebenfalls erkannt:
-  `home_team`/`away_team` und `home_xg`/`away_xg` (soccerdata, worldfootballR),
-  `h.title`/`xG.h` (Understat-JSON, mit pandas abgeflacht), `HomeTeam`/`FTHG`, die alte
-  FBref-Spielliste mit zwei `xG`-Spalten (`Home, xG, Score, xG, Away`) und deutsche
-  Kopfzeilen wie `Datum;Uhrzeit;Heim;Gast;xG Heim;xG Gast`. Trenner `,` oder `;`,
-  Dezimalkomma, UTF-8 oder Windows-1252 (Excel). Datumsangaben als `2020-09-18`,
-  `2020-09-18 18:30`, ISO 8601 mit Zeitzone (wird wie bei Understat in UTC gespeichert),
-  `18.09.2020` oder `18/09/2020`, auch mit eigener Uhrzeit-Spalte. Die Saison ergibt sich
-  aus dem Datum (Wechsel am 1. Juli). Zeilen ohne lesbares Datum oder Verein werden mit
-  Zeilennummer gemeldet. Eine `id` mit Quellen-Präfix (`us:14090`, wie sie `export`
-  schreibt) wird unverändert übernommen.
-  Jede Paarung gibt es in einer Saison genau einmal. Bringt ein Import ein Spiel, das
+  und es gibt keine Aussage, ob die Seite zurückkommt. Bis dahin greifen die kostenlosen
+  Wege unten.
+* **OpenLigaDB** (api.openligadb.de, frei und offen) liefert die 2.-Liga-Abschlusstabelle
+  für Saisonwechsel, die nicht kuratiert sind, und den Spielplan der laufenden Saison mit
+  den echten Ergebnissen, aber ohne xG.
+
+### Kostenlose Datenwege
+
+Eine freie, erlaubte Quelle, die xG der laufenden Saison automatisch liefert, gibt es
+seit dem Ausfall von Understat nicht. FBref zeigt seit Januar 2026 keine xG mehr. Für
+alte Saisons gibt es freie Archive, für neue Spiele bleibt das Eintragen von Hand.
+
+| Weg | Saisons | Wie |
+|---|---|---|
+| Webarchiv | was die Wayback Machine von Understat gespeichert hat | automatisch bei jedem `update`, wenn Understat nicht antwortet |
+| xGTables-Archiv | 2017/18–2025/26 | CSV herunterladen, `import-csv` |
+| Understat-Vereinsstatistik (`understat_per_game.csv`) | 2014/15–2019/20 | CSV herunterladen, `import-csv` |
+| OpenLigaDB | laufende Saison: Spielplan und echte Tore, keine xG | automatisch bei jedem `update` |
+| von Hand | jedes gespielte Spiel | `python3 -m xgelo xg` |
+
+* **Webarchiv.** Liefert Understat eine Saison nicht, sucht `update` über die CDX-Schnittstelle
+  von web.archive.org nach gespeicherten Kopien der Understat-Daten und der Ligaseite. Je
+  Adresse nimmt es die jüngste brauchbare unter den drei neuesten Kopien, von beiden dann
+  die mit mehr gespielten Spielen. Zwischen zwei Abrufen wartet es eine Sekunde. Bittet das Archiv um eine Pause, hört der Lauf auf und versucht
+  es beim nächsten Mal wieder. Diese Spiele tragen die Quelle `understat-archiv` und
+  dieselben Kennungen wie der direkte Abruf; kommt Understat zurück, setzt es auf
+  denselben Zeilen auf. Für die laufende Saison reicht eine Kopie höchstens bis zum
+  Ausfall Anfang November 2026. Abschalten mit `XGELO_WAYBACK=0`.
+* **xGTables-Archiv** ([xgtables.io/understat-data](https://www.xgtables.io/understat-data/)):
+  eine kostenlose Kopie der Understat-Daten als CSV je Saison, ohne Konto. Die Fixtures-Datei
+  jeder Saison herunterladen und alle auf einmal importieren:
+  `python3 -m xgelo import-csv ~/Downloads/*.csv` (Links auf die CSV-Dateien gehen auch). Die Spalte `understat_id` ergibt dieselben Kennungen wie der direkte
+  Abruf. Ein Link auf die Downloadseite statt auf die Datei wird mit einem Hinweis
+  abgelehnt. Die laufende Saison rechnet xGTables mit einem anderen xG-Modell
+  (Sportmonks) und bietet sie nicht zum Download an.
+* **Understat-Vereinsstatistik** 2014/15–2019/20 (eine Zeile je Verein und Spiel, sechs
+  Ligen in einer Datei), etwa auf [OpenML](https://api.openml.org/index.php/d/43655) oder
+  auf Kaggle als „extended-football-stats-for-european-leagues-xg“. Der Import behält
+  nur die Bundesliga und setzt je Spiel die beiden Zeilen zusammen (siehe unten). Er
+  schließt die Lücke 2014/15–2016/17, die das xGTables-Archiv nicht hat. Gegen die
+  Originaldatei konnte das hier nicht getestet werden, nur gegen Testdaten mit
+  denselben Spalten. Weichen die Spaltennamen ab, hilft `--map`.
+* **OpenLigaDB-Spielplan.** Kommt für die laufende Saison keine xG-Quelle durch, lädt
+  `update` den Spielplan mit den echten Ergebnissen. Gespielte Spiele erscheinen dann
+  als „gespielt 2:1, xG fehlen noch“ und zählen erst, wenn ihre xG da sind. Die
+  Vorschau zeigt nur Spiele, die noch nicht gespielt sind. Abschalten mit
+  `XGELO_OPENLIGADB=0`.
+* **Von Hand.** `python3 -m xgelo xg` fragt jedes gespielte Spiel ohne xG ab (Eingabe
+  `1,8 0,6`, leer überspringt, `q` beendet). Einzeln geht es auch:
+  `python3 -m xgelo xg Bayern Dortmund 1,8 0,6`. Die Werte stammen aus einer frei
+  zugänglichen Seite, die xG je Spiel zeigt. Die Quelle heißt dann `manuell`; ein
+  späterer Import mit xG ersetzt sie.
+
+Nicht eingebaut, obwohl dort xG stehen: FotMob (signierte Schnittstelle, dazu die
+ausdrückliche Bitte, sie nicht automatisch abzurufen), Sofascore (Schutz gegen
+automatische Abrufe, Nutzungsbedingungen), ESPN (Nutzungsbedingungen verbieten
+automatischen Zugriff) und bundesliga.com (Daten der DFL, lizenzpflichtig). Der kostenlose
+Tarif von API-Football reicht nur für die Saisons 2022 bis 2024.
+
+### CSV-Import
+
+`python3 -m xgelo import-csv DATEI_ODER_LINK …` liest jede andere xG-Quelle. Spalten:
+`date` (oder `kickoff`), `home`, `away`, `xg_home`, `xg_away`, optional `goals_home`,
+`goals_away`, `id`, `is_result`, `source`. Die üblichen Schreibweisen anderer Werkzeuge
+werden ebenfalls erkannt: `home_team`/`away_team` und `home_xg`/`away_xg` (soccerdata,
+worldfootballR), `h.title`/`xG.h` (Understat-JSON, mit pandas abgeflacht),
+`HomeTeam`/`FTHG`, die alte FBref-Spielliste mit zwei `xG`-Spalten
+(`Home, xG, Score, xG, Away`) und deutsche Kopfzeilen wie
+`Datum;Uhrzeit;Heim;Gast;xG Heim;xG Gast`.
+
+* **Eine Zeile je Verein und Spiel** geht auch: die Understat-Vereinsstatistik (`h_a`,
+  `xG`, `xGA`, `scored`, `missed`, `date`, `team`) und Spiellisten eines Vereins mit
+  Gegner-Spalte, wie FBref und worldfootballR sie ausgeben (`Venue`, `Opponent`, `xG`,
+  `xGA`, `GF`, `GA`). Mit Gegner-Spalte ergibt jede Zeile ein Spiel; steht ein Spiel in
+  den Listen beider Vereine, zählt es einmal. Ohne Gegner-Spalte werden die beiden
+  Zeilen eines Spiels über die gleiche Anstoßzeit und gespiegelte Werte gefunden: Das
+  xG der einen Seite ist das xGA der anderen, ebenso die Tore. Zeilen ohne eindeutige
+  Gegenseite werden gemeldet, nicht geraten.
+* **Wettbewerbe.** Hat die Datei eine Spalte wie `league`, `Comp` oder `Div`, bleiben nur
+  Zeilen der Bundesliga (`Bundesliga`, `GER-Bundesliga`, `1. Bundesliga`, `D1`, `bl1`).
+  Andere Ligen, 2. Bundesliga, Pokal und Europapokal werden gezählt und gemeldet. Wird
+  keine Zeile als Bundesliga erkannt, ist das ein Fehler mit Hinweis; ist es doch die
+  Bundesliga, ignoriert `--map league=-` die Spalte.
+* **Spalten von Hand:** `--map "xg_home=Heim xG,xg_away=Gast xG"` ordnet Spalten zu,
+  `Feld=-` ignoriert eine erkannte Spalte.
+* Trenner `,` oder `;`, Dezimalkomma, UTF-8 oder Windows-1252 (Excel). Datumsangaben als
+  `2020-09-18`, `2020-09-18 18:30`, ISO 8601 mit Zeitzone (wird wie bei Understat in UTC
+  gespeichert), `18.09.2020` oder `18/09/2020`, auch mit eigener Uhrzeit-Spalte, oder als
+  Unix-Zeitstempel. Die Saison ergibt sich aus dem Datum (Wechsel am 1. Juli). Zeilen ohne
+  lesbares Datum oder Verein werden mit Zeilennummer gemeldet. Eine `id` mit
+  Quellen-Präfix (`us:14090`, wie sie `export` schreibt) wird unverändert übernommen.
+* **Links** statt Dateien gehen ebenfalls (`https://…/datei.csv`).
+* Jede Paarung gibt es in einer Saison genau einmal. Bringt ein Import ein Spiel, das
   schon unter einer anderen Kennung in der Datenbank steht (gleiche Saison, gleiche
   Heim- und Gastmannschaft), übernimmt er dessen neue Werte, statt es ein zweites Mal
   anzulegen. Was die neue Quelle nicht hat, bleibt erhalten: Ein offenes Spiel löscht
   kein Ergebnis, und fehlende echte Tore lassen die vorhandenen stehen. Stehen trotzdem
   Paarungen doppelt in der Datenbank, warnt die Berechnung.
-  Verschiedene Anbieter rechnen xG mit verschiedenen Modellen. Wer Quellen mischt,
+* Verschiedene Anbieter rechnen xG mit verschiedenen Modellen. Wer Quellen mischt,
   sollte deshalb eine Saison aus beiden Quellen vergleichen, bevor er sie kombiniert.
+  Die Archive oben stammen alle von Understat, sie passen also zueinander.
 
 Vereinsnamen aller Quellen werden auf einheitliche deutsche Namen abgebildet
 (`xgelo/teams.py`). Unbekannte Namen erscheinen 1:1 und werden beim Import gemeldet.
@@ -221,8 +298,12 @@ Vereinsnamen aller Quellen werden auf einheitliche deutsche Namen abgebildet
 ```text
 python3 -m xgelo [--db DATEI] init          Datenbank anlegen
 python3 -m xgelo update [--seasons 2020-2025 | --all]
-                                             Understat holen, 2.-Liga-Tabellen ergänzen, neu rechnen
-python3 -m xgelo import-csv DATEI [--source NAME] [--no-compute]
+                                             xG holen (Understat, sonst Webarchiv), Spielplan von
+                                             OpenLigaDB, 2.-Liga-Tabellen ergänzen, neu rechnen
+python3 -m xgelo import-csv DATEI_ODER_LINK … [--map FELD=SPALTE,…] [--source NAME] [--no-compute]
+python3 -m xgelo xg [--list] [--season 2026 | --all-seasons]
+                                             xG gespielter Spiele von Hand eintragen
+python3 -m xgelo xg HEIM GAST XG_HEIM XG_GAST  ein Spiel direkt, z. B. xg Bayern Dortmund 1,8 0,6
 python3 -m xgelo compute                     nur neu rechnen
 python3 -m xgelo probe [--season 2025]       Understat testen, ohne zu speichern
 python3 -m xgelo status                      Überblick, Aktualität, Prognosegüte und Top 10
@@ -236,8 +317,8 @@ python3 -m xgelo export [DATEI]              alle Spiele als CSV im Format von i
 
 `probe` gibt 1 zurück, wenn Vereinsnamen unbekannt sind (dann `xgelo/teams.py` ergänzen).
 `update` gibt 0 zurück, wenn alles geklappt hat. Bei 1 fehlten einzelne Saisons (der
-nächste Lauf holt sie nach), bei 2 kam gar nichts an, und die Datenbank bleibt dann
-unverändert.
+nächste Lauf holt sie nach) oder für die laufende Saison kam nur der Spielplan ohne xG.
+Bei 2 kam gar nichts an, und die Datenbank bleibt dann unverändert.
 
 ## Datensicherung
 
@@ -275,17 +356,19 @@ Umgebungsvariablen. Für die Dienste trägt man sie in `~/.local/share/xgelo/xge
 | `XGELO_DATA_DIR` | `~/.local/share/xgelo` | Datenverzeichnis |
 | `XGELO_DB` | `$XGELO_DATA_DIR/xgelo.sqlite` | Datenbank |
 | `XGELO_HOST` / `XGELO_PORT` | `0.0.0.0` / `8780` | Webserver |
-| `XGELO_FIRST_SEASON` | `2014` | erste geladene Saison (Startjahr) |
+| `XGELO_FIRST_SEASON` | `2014` | erste geladene Saison (Startjahr); `2017`, wenn es für 2014/15–2016/17 keine Daten gibt |
 | `XGELO_DISPLAY_FROM` | `2019` | ab hier standardmäßig angezeigt |
 | `XGELO_START_ELO` / `XGELO_HFA_START` | `1700` / `50` | Startwerte |
 | `XGELO_INHERIT_ORDER` | `best_to_best` | oder `best_to_worst` |
 | `XGELO_BACKUP_DIR` | `$XGELO_DATA_DIR/backups` | Ziel der täglichen Sicherungen |
 | `XGELO_BACKUP_KEEP` | `14` | so viele Tage aufheben |
+| `XGELO_WAYBACK` | `1` | `0`: keine Understat-Kopien aus dem Webarchiv |
+| `XGELO_OPENLIGADB` | `1` | `0`: kein Spielplan von OpenLigaDB, wenn xG fehlen |
 
 ## Entwicklung
 
 ```bash
-python3 -m unittest discover -s tests -t .     # 134 Tests, wenige Sekunden
+python3 -m unittest discover -s tests -t .     # 166 Tests, wenige Sekunden
 ```
 
 Die Tests nutzen **synthetische** Saisons (`tests/synthetic.py`). Die Vereine je Saison
@@ -300,8 +383,13 @@ sind echt, die xG-Werte zufällig. Damit sind geprüft:
 * Der Abruf gegen einen lokalen Testserver: Wiederholungen, `Retry-After`, defekte
   Antworten, kein Ausweichen auf die Seite, solange Understat bremst, und ein `update`,
   dessen erster Import abbricht und beim nächsten Lauf vollständig wird.
-* Der CSV-Import in den Formaten anderer Werkzeuge, und dass ein Spiel aus zwei Quellen
-  nur einmal zählt.
+* Der CSV-Import in den Formaten anderer Werkzeuge, auch mit einer Zeile je Verein und
+  Spiel (eine ganze Saison übersteht den Weg über diese Form unverändert), der Filter auf
+  die Bundesliga, Links, und dass ein Spiel aus zwei Quellen nur einmal zählt.
+* Die kostenlosen Wege gegen einen lokalen Testserver: Kopien aus dem Webarchiv, der
+  OpenLigaDB-Spielplan (Zeiten aus Berlin in UTC, gespielte Spiele ohne xG zählen nicht
+  und stehen nicht in der Vorschau) und das Eintragen von Hand. Dazu ein `update`, bei
+  dem Understat ausfällt.
 
 Zusätzlich lief der Understat-Parser gegen echte, mitgeschnittene Understat-Antworten
 (Premier League 2020/21, aus den Testdaten des Open-Source-Pakets `understatapi`), und
@@ -321,7 +409,8 @@ xgelo/
   promotions.py   Zuordnung Aufsteiger ↔ Absteiger
   teams.py        einheitliche Vereinsnamen
   db.py           SQLite-Schema
-  sources/        Understat, OpenLigaDB, CSV, HTTP-Client
+  manual.py       `xg`: xG von Hand eintragen
+  sources/        Understat, Webarchiv, OpenLigaDB, CSV, HTTP-Client
   web/            Server, Seiten, SVG-Diagramme, CSS/JS
 data/promotions.json   kuratierte Auf-/Absteiger 2015–2025
 deploy/                systemd-Units und install.sh

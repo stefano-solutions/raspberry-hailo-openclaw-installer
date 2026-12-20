@@ -140,7 +140,8 @@ class Handler(BaseHTTPRequestHandler):
             body = json.dumps({**{k: meta.get(k) for k in ("computed_at", "imported_at", "hfa", "warnings",
                                                             "iterations", "seasons")},
                                "overdue_matches": fresh.get("overdue"), "stale": fresh.get("stale"),
-                               "missing_seasons": fresh.get("missing", [])},
+                               "missing_seasons": fresh.get("missing", []),
+                               "played_without_xg": fresh.get("unrated", 0)},
                               ensure_ascii=False)
             return self.send(200, body.encode("utf-8"), "application/json; charset=utf-8")
         if rest in ("rangliste.csv",) or re.fullmatch(r"\d{4}-\d{2}-\d{2}", rest):
@@ -186,7 +187,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, _csv(rows, header), csv_type)
         if rest in ("vorschau.csv", "Fixtures"):
             rows = []
-            for r in queries.matches(conn, played=False):
+            for r in queries.fixtures(conn):
                 if r["buckets"] is None:
                     continue
                 b = [v for row in r["buckets"] for v in row]

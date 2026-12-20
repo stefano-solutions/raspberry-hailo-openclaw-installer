@@ -89,7 +89,7 @@ def _calc_row(r) -> dict:
 
 MATCH_SELECT = """
 SELECT m.id, m.season, m.kickoff, m.home, m.away, m.is_result, m.xg_home, m.xg_away,
-       th.name AS home_name, th.short AS home_short, ta.name AS away_name, ta.short AS away_short,
+       m.goals_home, m.goals_away, th.name AS home_name, th.short AS home_short, ta.name AS away_name, ta.short AS away_short,
        c.elo_home, c.elo_away, c.hfa, c.dr, c.e_home, c.tilt_home, c.tilt_away, c.exp_total,
        c.p_home, c.p_draw, c.p_away, c.buckets, c.top_scores, c.xr_home, c.xr_away, c.result,
        c.d_1x2, c.norm, c.delta, c.elo_home_post, c.elo_away_post
@@ -114,6 +114,13 @@ def matches(conn, season: int | None = None, team: str | None = None, played: bo
     rows = conn.execute(MATCH_SELECT + " WHERE " + " AND ".join(where) + " ORDER BY m.kickoff, m.id",
                         args).fetchall()
     return [_calc_row(r) for r in rows]
+
+
+def fixtures(conn) -> list[dict]:
+    """Games still to be played, with a forecast: no xG yet and no real result either.
+    A game with a real result but no xG (OpenLigaDB while Understat is down) has been
+    played; it waits for its xG (see freshness) and is no fixture."""
+    return [m for m in matches(conn, played=False) if m["p_home"] is not None and m["goals_home"] is None]
 
 
 def with_matchdays(rows: list[dict]) -> list[dict]:
@@ -292,8 +299,13 @@ def freshness(conn, now: datetime | None = None) -> dict:
     last = _utc(imported)
     stale = bool(n) and (last is None or now - last > timedelta(hours=config.STALE_IMPORT_HOURS))
     missing = missing_seasons(conn, season_of(now.strftime("%Y-%m-%d")))
+    # Games with a real result (OpenLigaDB) but no xG: played for certain, so not
+    # postponed - no xG source delivered them, however well the imports run.
+    unrated, unrated_since = conn.execute(
+        "SELECT COUNT(*), MIN(kickoff) FROM matches WHERE is_result = 0 AND goals_home IS NOT NULL "
+        "AND goals_away IS NOT NULL").fetchone()
     return {"overdue": n, "overdue_since": since, "imported_at": imported, "stale": stale,
-            "missing": missing}
+            "missing": missing, "unrated": unrated, "unrated_since": unrated_since}
 
 
 def season_list(seasons: list[int]) -> str:
