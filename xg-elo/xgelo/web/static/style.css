@@ -322,6 +322,7 @@ svg.chart:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px;
 .chart .line.s2 { stroke: var(--s2); }
 .chart .line.s3 { stroke: var(--s3); }
 .chart .line.draw { stroke: var(--draw); }
+.chart .line.gap { stroke-dasharray: 3 4; opacity: .55; }
 .chart .line.ref { stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 6 4; }
 .chart .marker { stroke: var(--bg); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .chart .marker.s0 { fill: var(--s0); }
@@ -376,6 +377,30 @@ svg.chart:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px;
   .scoreboard .res { font-size: 38px; }
   .scoreboard .side .club { font-size: 15px; }
   table.pg.big td.c { width: 46px; height: 36px; font-size: 14px; }
+}
+/* --- additions: real result, 1X2 numbers, matchday jump, swipeable nav ------ */
+small.real { display: block; margin-top: 3px; font-size: 11px; color: var(--ink-2); white-space: nowrap; }
+td.res { text-align: center; }
+.bar-cap { display: flex; justify-content: space-between; gap: 8px; margin-top: 3px; font-size: 11.5px;
+  color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.bar-cap span::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px;
+  margin-right: 4px; vertical-align: 0; background: var(--draw-fill); }
+.bar-cap .bh::before { background: var(--s0); }
+.bar-cap .ba::before { background: var(--s1); }
+.bar-cap span { white-space: nowrap; }
+.bar-cap em { font-style: normal; }
+td.bar-cell .bar-cap { font-size: 10.5px; gap: 4px; }
+td.bar-cell .bar-cap em { display: none; }   /* narrow cell: colour key and number only */
+nav.md-jump { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; margin: 8px 0 4px;
+  font-size: 13px; color: var(--ink-2); }
+nav.md-jump a { min-width: 26px; padding: 2px 4px; border-radius: 6px; text-align: center; text-decoration: none;
+  color: var(--ink-2); font-variant-numeric: tabular-nums; }
+nav.md-jump a:hover { background: var(--bg-2); color: var(--ink); }
+nav.md-jump a.on { background: var(--accent); color: #fff; font-weight: 600; }
+@media (max-width: 900px) {
+  /* the nav scrolls sideways: fade its right edge while more items follow */
+  header.top nav.more { -webkit-mask-image: linear-gradient(to right, #000 80%, transparent);
+    mask-image: linear-gradient(to right, #000 80%, transparent); }
 }
 @media print {
   header.top nav, form.inline, footer, details.table-view summary { display: none; }

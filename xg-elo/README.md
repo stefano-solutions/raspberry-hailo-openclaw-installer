@@ -84,14 +84,14 @@ Protokoll: `data/remote-control.log`.
 | Pfad | Inhalt |
 |---|---|
 | `/` | Rangliste mit Elo, letzter Änderung, Tilt und Verlauf. Mit `?datum=JJJJ-MM-TT` an jedem Tag seit 2014. Rechts die nächsten Spiele. |
-| `/spiele` | Alle Spiele einer Saison nach Spieltagen. Je Spiel: xG, xG-Ergebnis, Elo vorher, 1-X-2 und das **4×4-Raster der xG-Ergebnisse** (0, 1, 2, X für beide Teams, X = 3+). Filter nach Saison und Verein. |
-| `/spiel/<id>` | Einzelnes Spiel: großes Wahrscheinlichkeitsraster, die komplette Rechnung (E, ΔElo, Normierung, HFA, Tilt) und der Elo-Verlauf beider Teams in dieser Saison. |
+| `/spiele` | Alle Spiele einer Saison nach Spieltagen. Je Spiel: xG, xG-Ergebnis mit dem echten Ergebnis darunter, Elo vorher, 1-X-2 und das **4×4-Raster der xG-Ergebnisse** (0, 1, 2, X für beide Teams, X = 3+). Filter nach Saison und Verein; die laufende Saison öffnet beim aktuellen Spieltag. |
+| `/spiel/<id>` | Einzelnes Spiel: xG- und echtes Ergebnis, Quelle der xG, großes Wahrscheinlichkeitsraster, die komplette Rechnung (E, ΔElo, Normierung, HFA, Tilt) und der Elo-Verlauf beider Teams in dieser Saison. |
 | `/verein/<verein>` | Elo-Graph des Vereins mit Auf- und Abstiegen, Saisonbilanz und Spielliste. |
 | `/vorschau` | Offene Partien mit 1-X-2 und allen 16 xG-Ergebnis-Wahrscheinlichkeiten. |
 | `/duell` | **Jeder gegen jeden:** für jede Paarung der aktuellen 18 Bundesligisten das 4×4-Raster und 1-X-2 mit den Ratings von heute (`?heim=…&gast=…`), die bisherigen Duelle der beiden seit 2019/20 mit Bilanz nach xG-Ergebnis und die Matrix aller 306 Paarungen mit der Heimsieg-Wahrscheinlichkeit. |
-| `/tabelle` | Die Tabelle, wenn jedes Spiel mit seinem gerundeten xG-Ergebnis geendet hätte. |
+| `/tabelle` | Die Tabelle, wenn jedes Spiel mit seinem gerundeten xG-Ergebnis geendet hätte, daneben die echten Punkte derselben Spiele und **Glück / Pech** (echte minus xG-Punkte). |
 | `/aufstieg` | Welcher Aufsteiger welche Elo übernommen hat. |
-| `/system` | Methodik, aktuelle Parameter, Ergebnis-Histogramm, HFA-Verlauf und Prognosegüte ohne Blick in die Zukunft (Trefferquote, RPS und Kalibrierung gegenüber einer Prognose ohne Elo, je Saison; das Histogramm wird dafür zu Beginn jeder Saison nur aus den Spielen davor geschätzt). |
+| `/system` | Betrieb (fehlende Daten mit Ursache und Befehl), Methodik, aktuelle Parameter, xG-Quellen, Ergebnis-Histogramm, HFA-Verlauf und Prognosegüte ohne Blick in die Zukunft (Trefferquote, RPS und Kalibrierung gegenüber einer Prognose ohne Elo, je Saison; das Histogramm wird dafür zu Beginn jeder Saison nur aus den Spielen davor geschätzt). |
 | `/api` | CSV-Schnittstellen im Stil der ClubElo-API (siehe unten). |
 
 Understat liefert keine Spieltagsnummern. Die Spieltage werden deshalb aus der Reihenfolge der Spiele abgeleitet, und Nachholspiele erscheinen beim Spieltag ihres Termins.

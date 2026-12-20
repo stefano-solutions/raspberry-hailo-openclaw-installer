@@ -14,6 +14,22 @@ NAV = [("/", "Rangliste"), ("/spiele", "Spiele"), ("/vorschau", "Vorschau"), ("/
        ("/tabelle", "xG-Tabelle"),
        ("/aufstieg", "Auf- & Abstieg"), ("/system", "System"), ("/api", "API")]
 BUCKETS = config.BUCKET_LABELS
+# where the xG of a game come from
+XG_SOURCES = {"understat": "Understat", "understat-archiv": "Understat (Kopie im Webarchiv)",
+              "xgscore.io": "xgscore.io", "manuell": "von Hand eingetragen", "csv": "CSV-Import"}
+# pages that show the "data incomplete" notes to visitors; the details are on /system
+NOTICE_PAGES = ("/", "/spiele")
+
+
+def source_label(source: str | None) -> str:
+    return XG_SOURCES.get(source or "", source or "unbekannt")
+
+
+def real_score(m: dict) -> str | None:
+    """The real result of a game, "2:1", or None if not known."""
+    if m.get("goals_home") is None or m.get("goals_away") is None:
+        return None
+    return f'{m["goals_home"]}:{m["goals_away"]}'
 
 
 def _asset_token() -> str:
@@ -118,16 +134,21 @@ def prob_grid(buckets, actual: tuple | None = None, big: bool = False) -> str:
     return "".join(rows)
 
 
-def outcome_bar(ph: float, pd: float, pa: float) -> str:
-    """1X2 as a segmented bar; flex-grow keeps the parts proportional around the 2px gaps."""
+def outcome_bar(ph: float, pd: float, pa: float, caption: bool = False) -> str:
+    """1X2 as a segmented bar; flex-grow keeps the parts proportional around the 2px gaps.
+    Narrow parts have no room for their number, so `caption` adds all three below."""
     parts = []
     for cls, p, label in (("bh", ph, "Heimsieg"), ("bd", pd, "Remis"), ("ba", pa, "Auswärtssieg")):
         if p <= 0:
             continue
         parts.append(f'<i class="{cls}" style="flex-grow:{p * 100:.2f}" title="{label} {pct(p)}">'
                      f'{pct(p) if p >= .18 else ""}</i>')
-    return (f'<div class="bar" role="img" aria-label="Heimsieg {pct(ph)}, Remis {pct(pd)}, '
-            f'Auswärtssieg {pct(pa)}">{"".join(parts)}</div>')
+    bar = (f'<div class="bar" role="img" aria-label="Heimsieg {pct(ph)}, Remis {pct(pd)}, '
+           f'Auswärtssieg {pct(pa)}">{"".join(parts)}</div>')
+    if caption:
+        bar += (f'<div class="bar-cap"><span class="bh"><em>1 · </em>{pct(ph)}</span>'
+                f'<span class="bd"><em>X · </em>{pct(pd)}</span><span class="ba"><em>2 · </em>{pct(pa)}</span></div>')
+    return bar
 
 
 def select(name: str, options: list[tuple], selected) -> str:
@@ -139,32 +160,10 @@ def select(name: str, options: list[tuple], selected) -> str:
 def page(title: str, body: str, active: str, meta: dict) -> str:
     nav = "".join(f'<a href="{href}"{" class=on" if href == active else ""}>{label}</a>' for href, label in NAV)
     computed = meta.get("computed_at")
-    warn = ""
-    fresh = meta.get("freshness") or {}
-    if fresh.get("stale"):
-        last = fresh.get("imported_at")
-        n = fresh["overdue"]
-        warn += (f'<div class="warn"><b>Daten nicht aktuell:</b> {n} {"Spiel" if n == 1 else "Spiele"} seit '
-                 f'{date_de(fresh["overdue_since"][:10], False)} noch ohne xG-Werte, letzter erfolgreicher Abruf '
-                 f'{date_de(last[:10], False) if last else "nie"}. Die Ursache steht im Protokoll: '
-                 '<code>journalctl -u xgelo-update -n 30</code> oder in der Ausgabe von '
-                 '<code>xgelo run</code>.</div>')
-    elif fresh.get("unrated"):
-        n = fresh["unrated"]
-        warn += (f'<div class="warn"><b>xG fehlen:</b> {n} gespielte{"s" if n == 1 else ""} '
-                 f'{"Spiel" if n == 1 else "Spiele"} seit {date_de(fresh["unrated_since"][:10], False)} '
-                 f'{"hat" if n == 1 else "haben"} noch keine xG-Werte, weil keine xG-Quelle erreichbar ist. '
-                 'Sie fließen erst in die Wertung ein, wenn die Werte da sind: nachtragen mit '
-                 '<code>python3 -m xgelo xg</code> oder per CSV-Import.</div>')
-    if fresh.get("missing"):
-        one = len(fresh["missing"]) == 1
-        warn += (f'<div class="warn"><b>Daten unvollständig:</b> {"Die Saison" if one else "Die Saisons"} '
-                 f'{queries.season_list(fresh["missing"])} {"fehlt" if one else "fehlen"} in der Datenbank. '
-                 'Das nächste Update lädt sie nach, sofort mit '
-                 '<code>sudo systemctl start xgelo-update</code>.</div>')
-    if meta.get("warnings"):
-        warn += ('<div class="warn"><b>Hinweis:</b> ' + "<br>".join(h(w) for w in meta["warnings"][:4])
-                + (" …" if len(meta["warnings"]) > 4 else "") + "</div>")
+    warn = notices(meta) if active in NOTICE_PAGES else ""
+    sources = meta.get("xg_sources") or []
+    src = ("xG-Daten " + (season_label(meta["xg_season"]) + ": " if meta.get("xg_season") is not None else "")
+           + ", ".join(f"{h(source_label(k))} ({n})" for k, n in sources)) if sources else "xG-Daten: noch keine"
     return f"""<!doctype html>
 <html lang="de"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -174,10 +173,59 @@ def page(title: str, body: str, active: str, meta: dict) -> str:
 </head><body>
 <header class="top"><a class="brand" href="/">xG<b>·</b>Elo <small>Bundesliga</small></a><nav>{nav}</nav></header>
 <main>{warn}{body}</main>
-<footer>Berechnet {h(computed or "noch nie")} UTC · xG-Daten: Understat · Methodik nach
+<footer>Berechnet {h(computed or "noch nie")} UTC · {src} · Methodik nach
 <a href="http://clubelo.com/System">ClubElo</a>, angewendet auf gerundete xG-Werte · v{__version__}</footer>
 <script src="/static/app.js?v={ASSET_TOKEN}" defer></script>
 </body></html>"""
+
+
+def notices(meta: dict) -> str:
+    """Short notes for visitors when data are missing; the operator's details
+    (causes, commands) are on the system page."""
+    warn = ""
+    fresh = meta.get("freshness") or {}
+    if fresh.get("stale"):
+        last = fresh.get("imported_at")
+        n = fresh["overdue"]
+        warn += (f'<div class="warn"><b>Daten nicht aktuell:</b> {n} {"Spiel" if n == 1 else "Spiele"} seit '
+                 f'{date_de(fresh["overdue_since"][:10], False)} noch ohne xG-Werte, letzter erfolgreicher Abruf '
+                 f'{date_de(last[:10], False) if last else "nie"}. <a href="/system#betrieb">Details</a></div>')
+    elif fresh.get("unrated"):
+        n = fresh["unrated"]
+        seasons = fresh.get("unrated_seasons") or []
+        where = f' {"der Saison" if len(seasons) == 1 else "der Saisons"} {queries.season_list(seasons)}' if seasons else ""
+        warn += (f'<div class="warn"><b>xG fehlen:</b> {n} gespielte{"s" if n == 1 else ""} '
+                 f'{"Spiel" if n == 1 else "Spiele"}{where} {"hat" if n == 1 else "haben"} noch keine xG-Werte. '
+                 f'{"Es zählt" if n == 1 else "Sie zählen"} in der Wertung erst, wenn die Werte da sind. '
+                 '<a href="/system#betrieb">Details</a></div>')
+    if fresh.get("missing"):
+        one = len(fresh["missing"]) == 1
+        warn += (f'<div class="warn"><b>Daten unvollständig:</b> {"Die Saison" if one else "Die Saisons"} '
+                 f'{queries.season_list(fresh["missing"])} {"fehlt" if one else "fehlen"} noch; '
+                 'das nächste Update lädt sie nach.</div>')
+    return warn
+
+
+def operator_notes(meta: dict) -> str:
+    """The details behind the visitors' notes, with the commands to fix them."""
+    fresh = meta.get("freshness") or {}
+    items = []
+    if fresh.get("stale"):
+        items.append(f'{fresh["overdue"]} Spiele seit {date_de(fresh["overdue_since"][:10], False)} ohne xG, letzter '
+                     f'erfolgreicher Abruf {date_de(fresh["imported_at"][:10], False) if fresh.get("imported_at") else "nie"}. '
+                     'Die Ursache steht im Protokoll: <code>journalctl -u xgelo-update -n 30</code> oder in der '
+                     'Ausgabe von <code>xgelo run</code>.')
+    if fresh.get("unrated"):
+        items.append(f'{fresh["unrated"]} gespielte Spiele seit {date_de(fresh["unrated_since"][:10], False)} haben '
+                     'ein Ergebnis, aber keine xG-Werte (keine xG-Quelle lieferte sie). Das Update versucht es bei '
+                     'jedem Lauf; von Hand: <code>python3 -m xgelo xg</code>, <code>xg --text</code> oder CSV-Import.')
+    if fresh.get("missing"):
+        items.append(f'Saisons ohne Spiele: {queries.season_list(fresh["missing"])}. Sofort nachladen: '
+                     '<code>sudo systemctl start xgelo-update</code>.')
+    items += [h(w) for w in meta.get("warnings") or []]
+    if not items:
+        return '<p>Alle gespielten Spiele haben xG-Werte, alle Saisons sind geladen.</p>'
+    return '<ul class="plain">' + "".join(f"<li>{i}</li>" for i in items) + "</ul>"
 
 
 def empty_page(meta: dict) -> str:
@@ -218,14 +266,14 @@ def ranking_page(conn, meta: dict, raw: str | None) -> str:
             f'<td class="n muted opt">{tilt_pct(r["tilt"])}</td><td class="spark-cell opt">{charts.sparkline(r["spark"])}</td></tr>')
     table = ('<table class="rank"><thead><tr><th class="n">#</th><th>Verein</th><th class="n">Elo</th>'
              '<th class="n" title="Änderung durch das letzte Spiel">±</th><th class="n opt" title="Offensivität: '
-             'Abweichung der Torsumme vom Erwartungswert">Tilt</th><th class="opt">Verlauf</th></tr></thead><tbody>'
+             'Abweichung der Torsumme vom Erwartungswert"><a href="/system#tilt">Tilt</a></th><th class="opt">Verlauf</th></tr></thead><tbody>'
              + "".join(trs) + "</tbody></table>")
     fixtures = queries.fixtures(conn)[:9]
     fx = []
     for m in fixtures:
         fx.append(f'<li><a href="/spiel/{h(m["id"])}"><span class="when">{date_de(m["kickoff"])}</span>'
                   f'<span class="pair">{h(m["home_name"])} – {h(m["away_name"])}</span></a>'
-                  f'{outcome_bar(m["p_home"], m["p_draw"], m["p_away"])}</li>')
+                  f'{outcome_bar(m["p_home"], m["p_draw"], m["p_away"], caption=True)}</li>')
     aside = ('<aside class="next"><h2>Nächste Spiele</h2><ul class="fixtures">' + "".join(fx)
              + '</ul><p><a href="/vorschau">Alle offenen Partien mit xG-Ergebnis-Wahrscheinlichkeiten →</a></p></aside>'
              if fx else '<aside class="next"><h2>Nächste Spiele</h2><p class="muted">Keine offenen Partien.</p></aside>')
@@ -236,6 +284,8 @@ def ranking_page(conn, meta: dict, raw: str | None) -> str:
 min="{first or today}" max="{today}"></label><button>Anzeigen</button></form></section>
 {f'<p class="info">{notice}</p>' if notice else ""}
 <div class="cols">{table}{aside}</div>
+<p class="note"><b>Tilt</b>: wie torreich die Spiele eines Vereins sind – +12 % heißt, in seinen Spielen
+fallen 12 % mehr xG-Tore als erwartet (vorn und hinten zusammen). Tilt sagt nichts über die Stärke; die misst Elo.</p>
 <p class="note">Elo wie bei ClubElo – aber jedes Spiel zählt mit seinem auf ganze Zahlen gerundeten
 xG-Ergebnis statt mit den echten Toren. <a href="/system">So funktioniert das System</a>.</p>"""
     return page("Rangliste", body, "/", meta)
@@ -247,8 +297,11 @@ def _match_row(m: dict, focus: str | None = None) -> str:
     away_cls = ' class="focus"' if focus == m["away"] else ""
     waiting = not played and m.get("goals_home") is not None and m.get("goals_away") is not None
     hint = f' title="gespielt {m["goals_home"]}:{m["goals_away"]}, xG fehlen noch"' if waiting else ""
+    real = real_score(m)
     res = (f'<a class="xres" href="/spiel/{h(m["id"])}">{m["xr_home"]}:{m["xr_away"]}</a>' if played
            else f'<a class="xres open" href="/spiel/{h(m["id"])}"{hint}>–:–</a>')
+    if real:
+        res += f'<small class="real" title="echtes Ergebnis">echt {real}</small>'
     d = m["delta"] if played else None
     if focus and played and focus == m["away"]:
         d = -d
@@ -259,12 +312,12 @@ def _match_row(m: dict, focus: str | None = None) -> str:
             f'<td{away_cls}>{team_link(m["away"], m["away_name"])}</td>'
             f'<td class="n muted">{num(m["elo_home"])}<br>{num(m["elo_away"])}</td>'
             f'<td class="n">{pct(m["e_home"])}</td>'
-            f'<td class="bar-cell">{outcome_bar(m["p_home"], m["p_draw"], m["p_away"]) if m["p_home"] is not None else ""}</td>'
+            f'<td class="bar-cell">{outcome_bar(m["p_home"], m["p_draw"], m["p_away"], caption=True) if m["p_home"] is not None else ""}</td>'
             f'<td class="grid-cell">{grid}</td><td class="n">{delta(d)}</td></tr>')
 
 
-MATCH_HEAD = ('<thead><tr><th>Datum</th><th>Heim</th><th class="n">xG</th><th title="Gerundetes xG-Ergebnis">'
-              'xG-Erg.</th><th class="n">xG</th><th>Gast</th><th class="n" title="Elo vor dem Spiel (Heim/Gast)">'
+MATCH_HEAD = ('<thead><tr><th>Datum</th><th>Heim</th><th class="n">xG</th><th title="Gerundetes xG-Ergebnis, '
+              'darunter das echte Ergebnis">xG-Erg.</th><th class="n">xG</th><th>Gast</th><th class="n" title="Elo vor dem Spiel (Heim/Gast)">'
               'Elo</th><th class="n" title="Elo-Erwartung inkl. Heimvorteil (Remis = halber Sieg)">Elo %</th>'
               '<th>1 · X · 2</th><th title="Wahrscheinlichkeit jedes xG-Ergebnisses vor dem Spiel: Zeilen Heim, '
               'Spalten Gast, X = 3 oder mehr">xG-Ergebnisse (%)</th><th class="n" title="Elo-Änderung">±</th></tr></thead>')
@@ -311,18 +364,27 @@ def matches_page(conn, meta: dict, season: str | None, team: str | None) -> str:
         by_md: dict[int, list] = {}
         for r in rows:
             by_md.setdefault(r["matchday"], []).append(r)
+        # the matchday to open on: the last one with a played game (or the first one)
+        played_mds = [md for md, games in by_md.items() if any(g["xr_home"] is not None or real_score(g) for g in games)]
+        current = max(played_mds) if played_mds else min(by_md, default=None)
+        if by_md:
+            parts.append('<nav class="md-jump" aria-label="Spieltage">Spieltag '
+                         + "".join(f'<a href="#st{md}"{" class=on" if md == current else ""}>{md}</a>'
+                                   for md in sorted(by_md)) + "</nav>")
         for md, games in sorted(by_md.items()):
             span = date_de(games[0]["kickoff"], False)
             if games[-1]["kickoff"][:10] != games[0]["kickoff"][:10]:
                 span += " – " + date_de(games[-1]["kickoff"], False)
-            parts.append(f'<h2 id="st{md}">{md}. Spieltag <small>{span}</small></h2><div class="scroll">'
+            jump = " data-jump" if md == current and sel_season == seasons[-1] else ""
+            parts.append(f'<h2 id="st{md}"{jump}>{md}. Spieltag <small>{span}</small></h2><div class="scroll">'
                          f'<table class="matches">{MATCH_HEAD}<tbody>{"".join(_match_row(r) for r in games)}'
                          f'</tbody></table></div>')
     title = f"Spiele {names[team]['name']}" if team else f"Spiele {season_label(sel_season)}"
     body = f"""<section class="head"><h1>{h(title)}</h1>
 <p class="sub">{total} Partien · xG am Spielende, auf ganze Zahlen gerundet = xG-Ergebnis</p>{form}</section>
 <p class="legend">Das Raster zeigt vor jedem Spiel die Wahrscheinlichkeit jedes xG-Ergebnisses: Zeilen = Heim-Tore
-0, 1, 2, X · Spalten = Gast-Tore 0, 1, 2, X · <b>X</b> = 3 oder mehr. Das tatsächliche xG-Ergebnis ist umrahmt.</p>
+0, 1, 2, X · Spalten = Gast-Tore 0, 1, 2, X · <b>X</b> = 3 oder mehr. Das tatsächliche xG-Ergebnis ist umrahmt;
+unter dem xG-Ergebnis steht das echte.</p>
 {"".join(parts) or '<p class="empty">Keine Spiele.</p>'}"""
     return page(title, body, "/spiele", meta)
 
@@ -334,8 +396,9 @@ def _team_hover_labels(conn, key: str) -> dict:
         opp = m["away_name"] if home else m["home_name"]
         res = f'{m["xr_home"]}:{m["xr_away"]}'
         d = m["delta"] if home else -m["delta"]
+        real = real_score(m)
         labels[m["id"]] = (f'{"gegen" if home else "bei"} {opp} · xG {xg(m["xg_home"])}:{xg(m["xg_away"])} '
-                           f'→ {res} · {_signed(d)} Elo')
+                           f'→ {res}{f" (echt {real})" if real else ""} · {_signed(d)} Elo')
     return labels
 
 
@@ -343,7 +406,8 @@ def team_series(conn, key: str, name: str, cls: str, from_season: int | None = N
                 to_season: int | None = None, labels: dict | None = None) -> tuple[dict, list]:
     t = queries.team(conn, key)
     labels = labels if labels is not None else _team_hover_labels(conn, key)
-    pts, markers = [], []
+    unrated = [charts.day_number(d) for d in queries.unrated_played(conn, key)]
+    pts, markers, gaps = [], [], []
     for e in t["history"]:
         s = queries.season_of(e["date"])
         if (from_season is not None and s < from_season) or (to_season is not None and s > to_season):
@@ -354,11 +418,28 @@ def team_series(conn, key: str, name: str, cls: str, from_season: int | None = N
                 pts.append(None)
             markers.append({"x": x, "y": e["elo"], "cls": "up", "title": f'{date_de(e["date"], False)}: {e["note"]}'})
         extra = labels.get(e["match_id"], "") if e["kind"] == "match" else (e["note"] or "")
+        last = pts[-1] if pts else None
+        if last is not None and any(last[0] < u < x for u in unrated):
+            gaps.append((last[:2], (x, e["elo"])))       # dashed: rated games are missing here
+            pts.append(None)
         pts.append((x, e["elo"], extra))
         if e["kind"] == "relegated":
             markers.append({"x": x, "y": e["elo"], "cls": "down", "title": f'{date_de(e["date"], False)}: {e["note"]}'})
             pts.append(None)
-    return {"name": name, "cls": cls, "points": pts}, markers
+    return {"name": name, "cls": cls, "points": pts, "gaps": gaps}, markers
+
+
+def with_gaps(series: list[dict]) -> list[dict]:
+    """The series plus a dashed bridge for every stretch without xG values."""
+    out = list(series)
+    for s in series:
+        if s.get("gaps"):
+            out.append({"name": "", "cls": f'{s.get("cls", "s0")} gap', "aux": True,
+                        "points": [p for a, b in s["gaps"] for p in (a, b, None)]})
+    return out
+
+
+GAP_NOTE = "Gestrichelt: Zeitraum mit gespielten Spielen ohne xG-Werte – sie zählen erst, wenn die Werte da sind."
 
 
 def team_page(conn, meta: dict, key: str, ab: str | None, season: str | None) -> str | None:
@@ -368,7 +449,7 @@ def team_page(conn, meta: dict, key: str, ab: str | None, season: str | None) ->
     all_seasons = queries.seasons(conn)
     first = config.FIRST_SEASON if ab == "alle" else config.DISPLAY_FROM_SEASON
     series, markers = team_series(conn, key, t["name"], "s0", from_season=first)
-    chart = charts.line_chart([series], bands=charts.season_bands(first, all_seasons[-1]), markers=markers,
+    chart = charts.line_chart(with_gaps([series]), bands=charts.season_bands(first, all_seasons[-1]), markers=markers,
                               y_label=f"Elo-Verlauf {t['name']}", y_format=num, chart_id="team-chart")
     rank = next((r["rank"] for r in queries.ranking(conn, queries.last_data_date(conn)) if r["key"] == key), None)
     cur = t["current"]
@@ -406,7 +487,8 @@ def team_page(conn, meta: dict, key: str, ab: str | None, season: str | None) ->
 ({date_de(t["worst"]["date"], False)})</p></section>
 <section class="card"><div class="card-head"><h2>Elo-Verlauf</h2><span class="muted">{toggle} ·
 <a href="/api/verein/{h(key)}.csv">CSV</a></span></div>{chart}
-<p class="legend">Grüner Punkt: Aufstieg (übernimmt die Elo eines Absteigers) · roter Punkt: Abstieg.</p></section>
+<p class="legend">Grüner Punkt: Aufstieg (übernimmt die Elo eines Absteigers) · roter Punkt: Abstieg.
+{GAP_NOTE if series["gaps"] else ""}</p></section>
 <section><h2>Saisons</h2>{stable}</section>
 <section id="spiele"><h2>Spiele {season_label(sel)}</h2>{mtable}</section>"""
     return page(t["name"], body, "", meta)
@@ -437,6 +519,12 @@ def _calc_table(m: dict) -> str:
             + "</tbody></table>")
 
 
+def _opponent(r: dict, key: str) -> str:
+    """'gegen Schalke' (home game of `key`) or 'bei Schalke' (away game)."""
+    home = r["home"] == key
+    return f'{"gegen" if home else "bei"} {h(r["away_name"] if home else r["home_name"])}'
+
+
 def match_page(conn, meta: dict, match_id: str) -> str | None:
     m = queries.match(conn, match_id)
     if m is None or m["elo_home"] is None:
@@ -447,10 +535,13 @@ def match_page(conn, meta: dict, match_id: str) -> str | None:
     waiting = not played and m["goals_home"] is not None and m["goals_away"] is not None
     status = (f'gespielt {m["goals_home"]}:{m["goals_away"]}, xG fehlen noch' if waiting
               else "noch nicht gespielt")
-    score = (f'<div class="res">{m["xr_home"]}<span>:</span>{m["xr_away"]}<small>xG-Ergebnis</small></div>' if played
+    real = real_score(m)
+    score = (f'<div class="res">{m["xr_home"]}<span>:</span>{m["xr_away"]}<small>xG-Ergebnis'
+             f'{f" · echt {real}" if real else ""}</small></div>' if played
              else f'<div class="res open">–<span>:</span>–<small>{status}</small></div>')
     head = f"""<section class="head"><h1>{h(m["home_name"])} – {h(m["away_name"])}</h1>
-<p class="sub">{date_de(m["kickoff"])} · {md}. Spieltag · Saison {season_label(m["season"])}</p></section>
+<p class="sub">{date_de(m["kickoff"])} · {md}. Spieltag · Saison {season_label(m["season"])}{
+f" · xG von {h(source_label(m['source']))}" if played else ""}</p></section>
 <div class="scoreboard"><div class="side">{team_link(m["home"], m["home_name"])}<b>xG {xg(m["xg_home"])}</b>
 <span>Elo {num(m["elo_home"])} {delta(m["delta"]) if played else ""}</span></div>{score}
 <div class="side">{team_link(m["away"], m["away_name"])}<b>xG {xg(m["xg_away"])}</b>
@@ -466,20 +557,23 @@ Elo-Erwartung {pct(m["e_home"])}<br>Wahrscheinlichste xG-Ergebnisse: {top}</p></
     labels_a = _team_hover_labels(conn, m["away"])
     s1, mk1 = team_series(conn, m["home"], m["home_name"], "s0", m["season"], m["season"], labels_h)
     s2, mk2 = team_series(conn, m["away"], m["away_name"], "s1", m["season"], m["season"], labels_a)
-    chart = charts.line_chart([s1, s2], markers=mk1 + mk2, vline=charts.day_number(m["kickoff"]),
-                              bands=charts.season_bands(m["season"], m["season"]), chart_id="match-chart",
+    chart = charts.line_chart(with_gaps([s1, s2]), markers=mk1 + mk2, vline=charts.day_number(m["kickoff"]),
+                              x_ticks=charts.month_ticks(m["season"]), chart_id="match-chart",
                               y_format=num, y_label="Elo-Verlauf beider Vereine")
+    if s1["gaps"] or s2["gaps"]:
+        chart += f'<p class="legend">{GAP_NOTE}</p>'
     idx = next(i for i, r in enumerate(season_rows) if r["id"] == m["id"])
     nav = []
     for key, name in ((m["home"], m["home_name"]), (m["away"], m["away_name"])):
         prev = next((r for r in reversed(season_rows[:idx]) if key in (r["home"], r["away"])), None)
         nxt = next((r for r in season_rows[idx + 1:] if key in (r["home"], r["away"])), None)
-        links = []
+        links = [f"<b>{h(name)}</b>"]
         if prev:
-            links.append(f'<a href="/spiel/{h(prev["id"])}">← {h(prev["home_short"])}–{h(prev["away_short"])}</a>')
-        links.append(f"<b>{h(name)}</b>")
+            links.append(f'<a href="/spiel/{h(prev["id"])}" title="{date_de(prev["kickoff"])}">'
+                         f'← voriges Spiel: {_opponent(prev, key)}</a>')
         if nxt:
-            links.append(f'<a href="/spiel/{h(nxt["id"])}">{h(nxt["home_short"])}–{h(nxt["away_short"])} →</a>')
+            links.append(f'<a href="/spiel/{h(nxt["id"])}" title="{date_de(nxt["kickoff"])}">'
+                         f'nächstes Spiel: {_opponent(nxt, key)} →</a>')
         nav.append('<div>' + " ".join(links) + "</div>")
     body = (head + f'<div class="cols even">{probs}{calc}</div>'
             + f'<section class="card"><h2>Verlauf {season_label(m["season"])}</h2>{chart}</section>'
@@ -622,7 +716,8 @@ def table_page(conn, meta: dict, season: str | None) -> str:
         f'<tr><td class="n">{r["rank"]}</td><td>{team_link(r["key"], r["name"])}</td><td class="n">{r["games"]}</td>'
         f'<td class="n">{r["w"]}</td><td class="n">{r["d"]}</td><td class="n">{r["l"]}</td>'
         f'<td class="n">{r["gf"]}:{r["ga"]}</td><td class="n">{delta(r["gf"] - r["ga"])}</td>'
-        f'<td class="n"><b>{r["pts"]}</b></td><td class="n muted">{xg(r["xgf"])}:{xg(r["xga"])}</td></tr>'
+        f'<td class="n"><b>{r["pts"]}</b></td><td class="n muted">{xg(r["xgf"])}:{xg(r["xga"])}</td>'
+        f'{_luck_cells(r)}</tr>'
         for r in rows)
     form = (f'<form class="inline" method="get" action="/tabelle"><label>Saison '
             f'{select("saison", [(s, season_label(s)) for s in reversed(seasons)], sel)}</label><button>Anzeigen</button></form>')
@@ -630,8 +725,19 @@ def table_page(conn, meta: dict, season: str | None) -> str:
 <p class="sub">Die Tabelle, wenn jedes Spiel mit seinem gerundeten xG-Ergebnis geendet hätte.</p>{form}</section>
 <div class="scroll"><table class="plain"><thead><tr><th class="n">#</th><th>Verein</th><th class="n">Sp.</th>
 <th class="n">S</th><th class="n">U</th><th class="n">N</th><th class="n">xG-Tore</th><th class="n">Diff.</th>
-<th class="n">Pkt</th><th class="n">xG (ungerundet)</th></tr></thead><tbody>{trs}</tbody></table></div>"""
+<th class="n">Pkt</th><th class="n">xG (ungerundet)</th><th class="n" title="Punkte mit den echten Toren derselben Spiele">Pkt echt</th>
+<th class="n" title="echte Punkte minus xG-Punkte: positiv = mehr Punkte geholt, als die Chancen hergaben">Glück / Pech</th>
+</tr></thead><tbody>{trs}</tbody></table></div>
+<p class="legend"><b>Glück / Pech</b>: echte Punkte minus xG-Punkte aus denselben Spielen. Ein großes Plus
+heißt: mehr Punkte geholt, als die Chancen hergaben (Effizienz, Torwart – oder Glück).</p>"""
     return page(f"xG-Tabelle {season_label(sel)}", body, "/tabelle", meta)
+
+
+def _luck_cells(r: dict) -> str:
+    """Real points and real minus xG points, if every game has its real result."""
+    if not r["games"] or r["real_games"] != r["games"]:
+        return '<td class="n muted">–</td><td class="n muted">–</td>'
+    return f'<td class="n">{r["real_pts"]}</td><td class="n">{delta(r["real_pts"] - r["pts"])}</td>'
 
 
 SOURCE_LABEL = {"curated": "kuratiert", "openligadb": "OpenLigaDB", "unverified": "unbestätigt"}
@@ -739,6 +845,7 @@ bedeuten ehrliche Wahrscheinlichkeiten.</p>
 
 
 def system_page(conn, meta: dict) -> str:
+    sources_text = "; ".join(f"{h(source_label(k))}: {n} Spiele" for k, n in queries.xg_sources(conn)) or "noch keine"
     hist = meta.get("histogram") or {}
     curve = hist.get("curve") or []
     if curve:
@@ -810,7 +917,7 @@ Heimteams eines Tages mehr Elo als erwartet, steigt er:</p>
 <pre>HFA += Σ ΔElo_Heimteams · {de(config.HFA_UPDATE_RATE)}</pre>
 <p>Aktuell: <b>{num(meta.get("hfa"))} Elo-Punkte</b> (Startwert {config.HFA_START:.0f}).</p>
 {hfa_chart}
-<h3>Tilt</h3>
+<h3 id="tilt">Tilt</h3>
 <p>Tilt misst die Offensivität eines Teams, nicht seine Stärke (das ist die Aufgabe von Elo): Fallen in seinen
 Spielen mehr xG-Tore als erwartet, steigt er. Startwert 1:</p>
 <pre>Tilt_neu = {de(config.TILT_KEEP)} · Tilt_alt + {de(config.TILT_LEARN)} · Torsumme / Tilt_Gegner / erwartete_Torsumme</pre>
@@ -840,9 +947,12 @@ Die Plätze stammen aus der realen Abschlusstabelle; {curated_text} <a href="/au
 
 {_forecast_section(conn)}
 
+<h2 id="betrieb">Betrieb</h2>
+{operator_notes(meta)}
 <h2>Daten und Annahmen</h2>
 <table class="plain params"><tbody>
-<tr><th>xG-Quelle</th><td>Understat, Bundesliga ab {season_label(config.FIRST_SEASON)} (alternativ CSV-Import)</td></tr>
+<tr><th>xG-Quellen</th><td>{sources_text}. Bundesliga ab {season_label(config.FIRST_SEASON)}.
+Understat und xgscore.io rechnen xG mit verschiedenen Modellen; welche Quelle ein Spiel hat, steht auf seiner Seite.</td></tr>
 <tr><th>Einschwingphase</th><td>{season_label(config.FIRST_SEASON)} bis {season_label(config.DISPLAY_FROM_SEASON - 1)}:
 alle Teams starten mit {config.START_ELO:.0f}, damit die Werte ab 2020 eingeschwungen sind</td></tr>
 <tr><th>k-Faktor</th><td>{config.K_FACTOR:.0f}</td></tr>

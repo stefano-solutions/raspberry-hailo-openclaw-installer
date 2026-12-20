@@ -65,6 +65,39 @@ class PagesTest(unittest.TestCase):
         self.assertIn('class="c hit"', text)
         self.assertIn('id="match-chart"', text)
 
+    def test_real_result_next_to_the_xg_result(self):
+        text = get(f"/spiel/{MATCH_ID}")[2].decode()
+        self.assertRegex(text, r"xG-Ergebnis · echt \d+:\d+")
+        self.assertIn("xG von synthetic", text)                       # the source of this game
+        matches = get("/spiele?saison=2016")[2].decode()
+        self.assertRegex(matches, r'<small class="real" title="echtes Ergebnis">echt \d+:\d+</small>')
+
+    def test_footer_names_the_real_sources(self):
+        text = get("/")[2].decode()
+        self.assertNotIn("xG-Daten: Understat", text)
+        self.assertRegex(text, r"xG-Daten 2016/17: synthetic \(\d+\)")
+
+    def test_matches_open_on_the_current_matchday(self):
+        text = get("/spiele")[2].decode()
+        self.assertIn('<nav class="md-jump"', text)
+        self.assertEqual(len(re.findall(r"data-jump", text)), 1)
+        self.assertNotIn("data-jump", get("/spiele?saison=2014")[2].decode())   # an old season opens at the top
+
+    def test_numbers_for_every_part_of_the_1x2_bar(self):
+        text = get("/")[2].decode()
+        self.assertIn('<div class="bar-cap"><span class="bh"><em>1 · </em>', text)
+        self.assertIn('href="/system#tilt"', text)
+        self.assertIn('id="tilt"', get("/system")[2].decode())
+
+    def test_pager_says_what_it_links(self):
+        text = get(f"/spiel/{MATCH_ID}")[2].decode()
+        self.assertRegex(text, r"(voriges|nächstes) Spiel: (gegen|bei) ")
+
+    def test_xg_table_shows_luck(self):
+        text = get("/tabelle?saison=2015")[2].decode()
+        self.assertIn("Glück / Pech", text)
+        self.assertRegex(text, r'<td class="n">\d+</td><td class="n">(<span[^>]*>)?[+−]?\d+')
+
     def test_team_page_has_chart_data(self):
         text = get("/verein/bayern-muenchen?ab=alle")[2].decode()
         start = text.index('class="chart-data"')
@@ -124,9 +157,15 @@ class PagesTest(unittest.TestCase):
             finally:
                 conn.close()
 
-    def test_stale_banner_on_every_page(self):
-        for p in ("/", "/system", "/spiele"):
-            self.assertIn("Daten nicht aktuell", get(p)[2].decode(), p)
+    def test_stale_banner_for_visitors_details_for_the_operator(self):
+        for p in ("/", "/spiele"):
+            text = get(p)[2].decode()
+            self.assertIn("Daten nicht aktuell", text, p)
+            self.assertNotIn("journalctl", text, p)          # no commands for visitors
+        self.assertNotIn("Daten nicht aktuell", get("/duell")[2].decode())
+        system = get("/system")[2].decode()
+        self.assertIn('id="betrieb"', system)
+        self.assertIn("journalctl -u xgelo-update", system)
 
     def test_duel_page(self):
         text = get("/duell?heim=fc-koeln&gast=bayern-muenchen")[2].decode()

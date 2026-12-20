@@ -88,7 +88,7 @@ def _calc_row(r) -> dict:
 
 
 MATCH_SELECT = """
-SELECT m.id, m.season, m.kickoff, m.home, m.away, m.is_result, m.xg_home, m.xg_away,
+SELECT m.id, m.season, m.kickoff, m.home, m.away, m.is_result, m.xg_home, m.xg_away, m.source,
        m.goals_home, m.goals_away, th.name AS home_name, th.short AS home_short, ta.name AS away_name, ta.short AS away_short,
        c.elo_home, c.elo_away, c.hfa, c.dr, c.e_home, c.tilt_home, c.tilt_away, c.exp_total,
        c.p_home, c.p_draw, c.p_away, c.buckets, c.top_scores, c.xr_home, c.xr_away, c.result,
@@ -195,7 +195,7 @@ def xg_table(conn, season: int) -> list[dict]:
     names = team_names(conn)
     for (t,) in conn.execute("SELECT team FROM team_seasons WHERE season = ?", (season,)):
         table[t] = {"key": t, "name": names[t]["name"], "games": 0, "w": 0, "d": 0, "l": 0,
-                    "gf": 0, "ga": 0, "xgf": 0.0, "xga": 0.0, "pts": 0}
+                    "gf": 0, "ga": 0, "xgf": 0.0, "xga": 0.0, "pts": 0, "real_games": 0, "real_pts": 0}
     for r in matches(conn, season=season, played=True):
         for t, gf, ga, xf, xa in ((r["home"], r["xr_home"], r["xr_away"], r["xg_home"], r["xg_away"]),
                                   (r["away"], r["xr_away"], r["xr_home"], r["xg_away"], r["xg_home"])):
@@ -205,6 +205,10 @@ def xg_table(conn, season: int) -> list[dict]:
             row["ga"] += ga
             row["xgf"] += xf
             row["xga"] += xa
+            if r["goals_home"] is not None and r["goals_away"] is not None:   # the same game with real goals
+                own, other = ((r["goals_home"], r["goals_away"]) if t == r["home"] else (r["goals_away"], r["goals_home"]))
+                row["real_games"] += 1
+                row["real_pts"] += 3 if own > other else 1 if own == other else 0
             if gf > ga:
                 row["w"] += 1
                 row["pts"] += 3
@@ -304,8 +308,30 @@ def freshness(conn, now: datetime | None = None) -> dict:
     unrated, unrated_since = conn.execute(
         "SELECT COUNT(*), MIN(kickoff) FROM matches WHERE is_result = 0 AND goals_home IS NOT NULL "
         "AND goals_away IS NOT NULL").fetchone()
+    unrated_seasons = [r[0] for r in conn.execute(
+        "SELECT DISTINCT season FROM matches WHERE is_result = 0 AND goals_home IS NOT NULL "
+        "AND goals_away IS NOT NULL ORDER BY season")]
     return {"overdue": n, "overdue_since": since, "imported_at": imported, "stale": stale,
-            "missing": missing, "unrated": unrated, "unrated_since": unrated_since}
+            "missing": missing, "unrated": unrated, "unrated_since": unrated_since,
+            "unrated_seasons": unrated_seasons}
+
+
+def xg_sources(conn, season: int | None = None) -> list[tuple[str, int]]:
+    """Where the xG of the rated games come from, most games first (of one season,
+    or of all seasons)."""
+    sql = "SELECT source, COUNT(*) FROM matches WHERE is_result = 1"
+    args: list = []
+    if season is not None:
+        sql += " AND season = ?"
+        args.append(season)
+    return [(r[0], r[1]) for r in conn.execute(sql + " GROUP BY source ORDER BY COUNT(*) DESC, source", args)]
+
+
+def unrated_played(conn, team: str) -> list[str]:
+    """Kickoff days of the team's played games that still have no xG."""
+    return [r[0][:10] for r in conn.execute(
+        "SELECT kickoff FROM matches WHERE is_result = 0 AND goals_home IS NOT NULL AND goals_away IS NOT NULL "
+        "AND (home = ? OR away = ?) ORDER BY kickoff", (team, team))]
 
 
 def season_list(seasons: list[int]) -> str:
@@ -348,6 +374,9 @@ def meta(conn) -> dict:
     out = {k: db.get_meta(conn, k) for k in ("hfa", "computed_at", "imported_at", "warnings",
                                               "iterations", "histogram", "seasons")}
     out["freshness"] = freshness(conn)
+    seasons = conn.execute("SELECT MAX(season) FROM matches WHERE is_result = 1").fetchone()[0]
+    out["xg_season"] = seasons
+    out["xg_sources"] = xg_sources(conn, seasons) if seasons is not None else []
     return out
 
 

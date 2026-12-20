@@ -167,4 +167,21 @@
   Array.prototype.forEach.call(document.querySelectorAll("form.inline select"), function (s) {
     s.addEventListener("change", function () { s.form.submit(); });
   });
+
+  /* match list: open on the current matchday unless the address names another one */
+  var jump = document.querySelector("[data-jump]");
+  if (jump && !location.hash) jump.scrollIntoView({ block: "start" });
+
+  /* top navigation on narrow screens: show the current page, fade the edge while more follows */
+  var nav = document.querySelector("header.top nav");
+  if (nav) {
+    var on = nav.querySelector("a.on");
+    if (on && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = on.offsetLeft - 8;
+    var edge = function () {
+      nav.classList.toggle("more", nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 4);
+    };
+    nav.addEventListener("scroll", edge, { passive: true });
+    window.addEventListener("resize", edge);
+    edge();
+  }
 })();

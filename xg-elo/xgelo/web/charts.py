@@ -33,8 +33,9 @@ def line_chart(series: list[dict], *, width: int = 900, height: int = 320, x_kin
                bands: list[tuple] | None = None, markers: list[dict] | None = None,
                vline: float | None = None, x_ticks: list[tuple] | None = None,
                chart_id: str = "chart") -> str:
-    """series: [{"name", "cls", "points": [(x, y) | (x, y, extra) | None, ...]}]
-    None inside points breaks the line. x is a day number (x_kind="date") or any number.
+    """series: [{"name", "cls", "points": [(x, y) | (x, y, extra) | None, ...], "aux": bool}]
+    None inside points breaks the line. An "aux" series (e.g. the dashed bridge over a
+    gap in the data) is drawn only: no legend entry, no hover values. x is a day number (x_kind="date") or any number.
     The hover layer shows x_format(x) as heading and, per series, v_format(y) plus the
     optional extra text of the point (v_format defaults to y_format)."""
     v_format = v_format or y_format
@@ -105,6 +106,8 @@ def line_chart(series: list[dict], *, width: int = 900, height: int = 320, x_kin
         for seg in segs:
             d = "M" + " L".join(f"{sx(p[0]):.1f},{sy(p[1]):.1f}" for p in seg)
             out.append(f'<path class="line {s.get("cls", "s0")}" d="{d}"/>')
+        if s.get("aux"):
+            continue
         hover.append({"name": s["name"], "cls": s.get("cls", "s0"),
                       "pts": [[round(sx(p[0]), 1), round(sy(p[1]), 1), x_format(p[0]), v_format(p[1]),
                                (p[2] if len(p) > 2 else None) or ""]
@@ -115,10 +118,11 @@ def line_chart(series: list[dict], *, width: int = 900, height: int = 320, x_kin
     out.append(f'<rect class="hover-area" x="{pad_l}" y="{pad_t}" width="{iw}" height="{ih}"/>')
     out.append("</svg>")
     legend = ""
-    if len(series) > 1:
+    shown = [s for s in series if not s.get("aux")]
+    if len(shown) > 1:
         legend = '<div class="legend">' + "".join(
             f'<span><i class="key {s.get("cls", "s0")}"></i>{escape(s["name"])}</span>'
-            for s in series) + "</div>"
+            for s in shown) + "</div>"
     data = json.dumps(hover, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
     return (f'<figure class="chart-wrap">{legend}{"".join(out)}'
             f'<script type="application/json" class="chart-data" data-for="{chart_id}">{data}</script>'
@@ -128,6 +132,18 @@ def line_chart(series: list[dict], *, width: int = 900, height: int = 320, x_kin
 def season_bands(first_season: int, last_season: int) -> list[tuple]:
     return [(day_number(f"{s}-07-01"), day_number(f"{s + 1}-07-01"), f"{s % 100:02d}/{(s + 1) % 100:02d}")
             for s in range(first_season, last_season + 1)]
+
+
+MONTHS = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"]
+
+
+def month_ticks(season: int) -> list[tuple]:
+    """x ticks for one season: the first day of every month from August to May."""
+    out = []
+    for i in range(10):
+        y, m = (season, 8 + i) if 8 + i <= 12 else (season + 1, 8 + i - 12)
+        out.append((day_number(f"{y}-{m:02d}-01"), MONTHS[m - 1]))
+    return out
 
 
 def sparkline(values: list[float], width: int = 84, height: int = 22) -> str:
