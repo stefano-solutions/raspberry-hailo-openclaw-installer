@@ -181,6 +181,7 @@ class PagesTest(unittest.TestCase):
         self.assertNotIn("Daten nicht aktuell", get("/duell")[2].decode())
         system = get("/system")[2].decode()
         self.assertIn('id="betrieb"', system)
+        self.assertRegex(system, r"<summary>Die \d+ Spiele ohne xG</summary>")      # the list behind the note
         self.assertIn("journalctl -u xgelo-update", system)
 
     def test_duel_page(self):

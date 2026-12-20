@@ -5,7 +5,7 @@ from datetime import date
 from html import escape as h
 from pathlib import Path
 
-from .. import __version__, config, db, promotions
+from .. import __version__, config, db, manual, promotions
 from ..model import round_half_up
 from . import charts, facts, queries
 
@@ -214,8 +214,9 @@ def notices(meta: dict) -> str:
     return warn
 
 
-def operator_notes(meta: dict) -> str:
-    """The details behind the visitors' notes, with the commands to fix them."""
+def operator_notes(meta: dict, unrated: list | None = None) -> str:
+    """The details behind the visitors' notes, with the commands to fix them, and
+    the list of played games still without xG (`unrated`)."""
     fresh = meta.get("freshness") or {}
     items = []
     if fresh.get("stale"):
@@ -233,7 +234,19 @@ def operator_notes(meta: dict) -> str:
     items += [h(w) for w in meta.get("warnings") or []]
     if not items:
         return '<p>Alle gespielten Spiele haben xG-Werte, alle Saisons sind geladen.</p>'
-    return '<ul class="plain">' + "".join(f"<li>{i}</li>" for i in items) + "</ul>"
+    games = ""
+    if unrated:
+        trs = "".join(
+            f'<tr><td class="when">{date_de(r["kickoff"])}</td><td><a href="/spiel/{h(r["id"])}">{h(r["home_name"])} – '
+            f'{h(r["away_name"])}</a></td><td class="n">{real_score(r) or "–"}</td>'
+            f'<td class="muted">{season_label(r["season"])}</td></tr>' for r in unrated)
+        games = (f'<details class="table-view"><summary>Die {len(unrated)} Spiele ohne xG</summary><div class="scroll">'
+                 '<table class="plain"><thead><tr><th>Datum</th><th>Spiel</th><th class="n">echt</th><th>Saison</th></tr>'
+                 f'</thead><tbody>{trs}</tbody></table></div>'
+                 '<p class="legend">Nachtragen: eine Ergebnisliste mit xG (z. B. von xgscore.io) im Browser markieren, '
+                 'kopieren, in eine Datei legen und <code>python3 -m xgelo xg --season 2025 --text datei.txt</code>; '
+                 'einzeln: <code>python3 -m xgelo xg --season 2025 HEIM GAST XG_HEIM XG_GAST</code>.</p></details>')
+    return '<ul class="plain">' + "".join(f"<li>{i}</li>" for i in items) + "</ul>" + games
 
 
 def empty_page(meta: dict) -> str:
@@ -1185,7 +1198,7 @@ Die Plätze stammen aus der realen Abschlusstabelle; {curated_text} <a href="/au
 {_forecast_section(conn)}
 
 <h2 id="betrieb">Betrieb</h2>
-{operator_notes(meta)}
+{operator_notes(meta, [dict(r) for r in manual.played_without_xg(conn)])}
 <h2>Daten und Annahmen</h2>
 <table class="plain params"><tbody>
 <tr><th>xG-Quellen</th><td>{sources_text}. Bundesliga ab {season_label(config.FIRST_SEASON)}.
