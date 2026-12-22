@@ -92,6 +92,20 @@ class OddsTest(unittest.TestCase):
         inv = [1 / 1.75, 1 / 3.9, 1 / 4.7]                  # the bookmakers' average
         self.assertAlmostEqual(r["p_home"], inv[0] / sum(inv))
 
+    def test_key_stays_out_of_the_log(self):
+        from xgelo.sources.http import FetchError
+
+        class Failing:
+            def get(self, url, headers=None, retries=0):
+                raise FetchError(url, OSError("down"))
+        lines = []
+        with mock.patch.object(config, "ODDS_API_KEY", "secret123"), mock.patch.object(config, "USE_ODDS", True), \
+                mock.patch.object(odds, "PAUSE", 0):
+            odds.update(self.conn, 2026, log=lines.append, client=Failing())
+        self.assertIn("The Odds API", lines[-1])
+        self.assertIn("apiKey=***", lines[-1])
+        self.assertNotIn("secret123", "".join(lines))
+
     def test_switched_off(self):
         with mock.patch.object(config, "USE_ODDS", False):
             odds.update(self.conn, 2026, log=lambda *a: None, client=FakeClient({}))     # asks nothing

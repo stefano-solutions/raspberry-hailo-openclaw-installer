@@ -212,7 +212,8 @@ def update(conn, now_season: int, log=print, client: Client | None = None, now: 
         try:
             snapshot_odds_api(conn, now_season, config.ODDS_API_KEY, client, log, now)
         except (FetchError, ValueError) as exc:
-            log(f"Quoten (The Odds API): nicht verfügbar ({exc})")
+            # the error text holds the request URL, and with it the key
+            log(f"Quoten (The Odds API): nicht verfügbar ({str(exc).replace(config.ODDS_API_KEY, '***')})")
 
 
 def reading(conn, match_id: str, hours_before: float | None = None) -> dict | None:
