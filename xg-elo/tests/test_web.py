@@ -135,6 +135,7 @@ class PagesTest(unittest.TestCase):
         page = get("/kicktipp/eintragen", ask)[2].decode()
         self.assertIn("javascript:", page)
         self.assertNotIn("__BASE__", page)
+        self.assertNotIn("__FILL__", page)
         self.assertNotIn("alert(1)", get("/kicktipp.user.js", {"Host": 'x";alert(1);"'})[2].decode())
 
     def test_xg_table_shows_luck(self):

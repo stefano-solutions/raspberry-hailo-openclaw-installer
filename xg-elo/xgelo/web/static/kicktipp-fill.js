@@ -25,8 +25,8 @@
     say("xG-Elo: Hier sind keine offenen Tippfelder. Bitte anmelden und die Tippabgabe deiner Runde öffnen.", false);
     return;
   }
-  let data;
-  try {
+  let data = window.xgeloTips;             // brought along by scriptable-fill.js
+  if (!data) try {
     const answer = await fetch(base + "/api/kicktipp.json", { cache: "no-store", credentials: "omit" });
     if (!answer.ok) throw new Error("HTTP " + answer.status);
     data = await answer.json();

@@ -54,6 +54,7 @@ _STATIC = Path(__file__).resolve().parent / "static"
 INLINE_CSS = (_STATIC / "style.css").read_text(encoding="utf-8")
 REMIND_MINUTES = 50                          # calendar entry before kickoff; the odds are read at 60
 WIDGET_JS = (_STATIC / "widget.js").read_text(encoding="utf-8")
+SCRIPTABLE_FILL_JS = (_STATIC / "scriptable-fill.js").read_text(encoding="utf-8")
 FILL_JS = (_STATIC / "kicktipp-fill.js").read_text(encoding="utf-8")
 INLINE_JS = (_STATIC / "app.js").read_text(encoding="utf-8")
 
@@ -868,6 +869,11 @@ def fill_userscript(base: str) -> str:
             "// @run-at      document-idle\n// ==/UserScript==\n" + FILL_JS.replace("__BASE__", base))
 
 
+def fill_scriptable(base: str) -> str:
+    """static/scriptable-fill.js with the fill script inside."""
+    return SCRIPTABLE_FILL_JS.replace("__FILL__", json.dumps(FILL_JS)).replace("__BASE__", base)
+
+
 def kicktipp_fill_page(meta: dict, base: str) -> str:
     mark = h(fill_bookmark(base))
     cal = re.sub("^https?", "webcal", base) + "/kicktipp.ics"
@@ -875,9 +881,16 @@ def kicktipp_fill_page(meta: dict, base: str) -> str:
             "Kicktipp darf die Tipps dann nicht lesen. Bitte die https-Adresse (Tailscale) öffnen und das Lesezeichen dort "
             "anlegen.</p>")
     body = f"""<section class="head"><h1>Tipps bei Kicktipp eintragen</h1>
-<p class="sub">Ein Lesezeichen füllt die Tippabgabe in deinem Browser aus. Angemeldet bist du selbst, gespeichert wird erst,
+<p class="sub">Ein Skript oder Lesezeichen füllt die Tippabgabe aus. Angemeldet bist du selbst, gespeichert wird erst,
 wenn du es antippst.</p></section>{warn}
-<section class="card"><h2>Einmal einrichten</h2>
+<section class="card"><h2>iPhone mit Scriptable</h2><ol>
+<li><a href="https://apps.apple.com/app/scriptable/id1405459188">Scriptable</a> laden und hier das Skript kopieren:</li></ol>
+{copy_box("scriptable-fill", fill_scriptable(base), "Skript für Scriptable", 4)}
+<ol start="2"><li>In Scriptable auf <b>+</b> tippen, einfügen, „Kicktipp eintragen“ nennen und starten.</li>
+<li>Beim ersten Mal nach dem Namen der Tipprunde gefragt werden, dann im Fenster selbst bei Kicktipp anmelden.</li>
+<li>Die Tippabgabe füllt sich aus. Prüfen, speichern, schließen.</li></ol>
+<p>Danach genügt ein Tipp auf das Skript. Mit „Zum Home-Bildschirm“ im Teilen-Menü des Skripts bekommt es ein eigenes Symbol.</p></section>
+<section class="card"><h2>Oder mit einem Lesezeichen</h2>
 <p><b>Computer:</b> Diesen Link in die Lesezeichenleiste ziehen: <a class="bookmarklet" href="{mark}">xG-Elo eintragen</a></p>
 <p><b>iPhone (Safari):</b></p><ol><li>Den Text unten kopieren.</li><li>Irgendeine Seite als Lesezeichen sichern, Name
 „xG-Elo eintragen“.</li><li>Lesezeichen öffnen, „Bearbeiten“, das neue antippen und die Adresse durch den kopierten Text
@@ -885,7 +898,7 @@ ersetzen.</li></ol>
 {copy_box("mark", fill_bookmark(base), "Text für das Lesezeichen", 4)}
 <p class="legend">Mit Tampermonkey oder „Userscripts“ für Safari geht es ohne Antippen: <a href="/kicktipp.user.js">Skript
 installieren</a>. Es füllt aus, sobald du die Tippabgabe öffnest.</p></section>
-<section class="card"><h2>Jeden Spieltag</h2><ol><li>Auf <b>www.kicktipp.de</b> im Browser (nicht in der App) anmelden und die Tippabgabe deiner Runde öffnen.</li>
+<section class="card"><h2>Jeden Spieltag mit dem Lesezeichen</h2><ol><li>Auf <b>www.kicktipp.de</b> im Browser (nicht in der App) anmelden und die Tippabgabe deiner Runde öffnen.</li>
 <li>Lesezeichen antippen: Leere Felder werden gefüllt, abweichende Tipps überschrieben.</li><li>Prüfen und speichern.</li></ol>
 <p>Für die besten Tipps in der letzten Stunde vor dem Anpfiff noch einmal machen: Etwa {config.ODDS_LEAD_MINUTES:.0f} Minuten vorher
 liest xG-Elo frische Quoten, dann gilt der Markt-Tipp. Davor steht dort der Tipp von xG-Elo.</p></section>
