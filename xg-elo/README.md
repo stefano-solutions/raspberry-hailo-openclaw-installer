@@ -79,6 +79,13 @@ nur von einem `remote-control` zugleich bedient werden: Läuft schon eines von H
 versucht es die Schleife alle 30 Sekunden wieder. Ansehen: `tmux -L xgelo attach -t xgelo`,
 Protokoll: `data/remote-control.log`.
 
+Damit ein bestimmter Chat einen Neustart oder Stromausfall übersteht:
+`deploy/remote-control.sh --merken session_… <uuid>`. Er kommt dann unter derselben
+Adresse zurück; war der Rechner länger als etwa 4 Stunden aus, wird der Verlauf von der
+Platte fortgesetzt und erscheint in der App als neuer Eintrag. Solange ein Chat gemerkt
+ist, lassen sich in der App keine weiteren Chats für diesen Ordner öffnen; `--neu`
+hebt das ab dem nächsten Start auf.
+
 ## Seiten
 
 | Pfad | Inhalt |
