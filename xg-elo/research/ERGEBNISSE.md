@@ -70,3 +70,35 @@ Laufende Saison, 126 Spiele: bundesliga-prognose.de 138 Punkte, xG-Elo 189. Dass
 nachträglich ändert, ist unwahrscheinlich: ProfNet zählte 2021/22 während der Saison 221 Punkte (Regel 3/2/1,
 Pressemitteilung vom 04.08.2022), aus dem Archiv ergeben sich 213, oder 220, wenn ein Remis-Tipp bei einem anderen
 Remis als richtige Tordifferenz zählt.
+
+## Lassen sich die Parameter von xG-Elo verfeinern?
+
+Stand 22.12.2026, `research/tuning.py` (rund 15 Minuten auf dem Pi mit zwei Prozessen, liest die Datenbank nur). 1351
+Einstellungen von K, Tordifferenz-Exponent, Sommer-Rückkehr zum Mittel, K zu Saisonbeginn, Aufsteiger-Zuschlag,
+Heimvorteil-Rate, Anteil echter Tore, Anteil ungerundeter xG und Histogramm-Glättung; der Tilt nur einzeln. Gewählt auf
+2016/17–2020/21, geprüft auf 2021/22–2025/26, Tippregel wie auf der Webseite. Abstand zu den heutigen Werten:
+
+| Gewählt nach | Punkte je Saison | 95-%-Bereich | erwartete Punkte* | 95-%-Bereich |
+|---|--:|--:|--:|--:|
+| Log-Loss der echten Ergebnisse | +1,6 | -8 bis +11 | -0,0 | -1,2 bis +1,1 |
+| Nähe zu den Schlussquoten | +0,2 | -9 bis +9 | +0,5 | -0,5 bis +1,5 |
+| Punkten | -2,6 | -15 bis +10 | -2,6 | -4,2 bis -1,0 |
+| erwarteten Punkten* | -4,2 | -13 bis +4 | -1,5 | -2,7 bis -0,4 |
+| Log-Loss, vor jeder Saison neu | +0,6 | -10 bis +10 | -0,6 | -1,9 bis +0,6 |
+| nur K = 28 statt 20 | +1,0 | -6 bis +7 | +0,0 | -0,6 bis +0,7 |
+| zum Vergleich: Schlussquoten statt xG-Elo | +6,6 | -7 bis +19 | +9,0 | +7,9 bis +10,1 |
+
+\* Punkte, die der Tipp im Mittel brächte, wenn die Schlussquoten die wahren Chancen wären: fast ohne Ergebnisglück. Dieses
+Maß kam nach einem Probelauf mit 91 Einstellungen dazu; es bevorzugt Tipps nahe am Markt.
+
+* Kein Gewinn durch andere Parameter. Die heutigen Werte bleiben.
+* Punkte aus alten Saisons taugen nicht zur Auswahl: Zwischen beiden Zeiträumen hängen sie über alle Einstellungen nicht
+  zusammen (r = -0,14). Die in der Rückschau beste Einstellung hätte im Test +9,6 Punkte je Saison gebracht, auf den Jahren
+  davor aber -1,8.
+* Die Wahrscheinlichkeiten lassen sich leicht an die Schlussquoten annähern (mehr K am Saisonanfang, etwa 40 % echte Tore,
+  Aufsteiger höher). Der Abstand schrumpft um 0,95 von 12,6 Tausendsteln, der Log-Loss der echten Ergebnisse wird dabei nicht besser.
+* Der Tilt ändert die 1-X-2-Chancen gar nicht und die Punkte kaum.
+* Tippregeln (Favorit immer 2:1, ab einer Siegchance 3:1 oder 2:0, Histogramm der echten Ergebnisse): keine liegt im Test vor
+  der heutigen; nach erwarteten Punkten sind es höchstens rund 1 Punkt je Saison.
+* Nach oben ist wenig Platz: erwartet 414,8 heute gegen 423,8 mit den Schlussquoten. Dieser Rest steckt in Wissen, das xG-Elo
+  nicht hat (Aufstellungen, Verletzte, Transfers), nicht in seinen Parametern.
