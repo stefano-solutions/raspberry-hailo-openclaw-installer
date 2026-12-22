@@ -9,7 +9,8 @@ Jedes Spiel wird nur mit Wissen von vorher getippt. Einstellungen (Halbwertszeit
 2020/21 nach der Wahrscheinlichkeit der echten Ergebnisse gewählt, nicht nach Punkten und nicht auf den Testsaisons. Ohne
 anderen Hinweis gilt: Tipp mit den meisten erwarteten Punkten, Remis erlaubt.
 
-"gegen heute" ist der Abstand je Saison zum heutigen Tipp der Webseite, dahinter der 95-%-Bereich (ganze Spieltagswochen
+"heute" meint den Tipp der Webseite bis 22.12.2026 (Remis erlaubt); seitdem tippt sie ohne Remis (Zeile "xG-Elo
+(Webseite), ohne Remis-Tipps"). "gegen heute" ist der Abstand je Saison zu diesem alten Tipp, dahinter der 95-%-Bereich (ganze Spieltagswochen
 neu gezogen). RPS: Güte der 1-X-2-Vorhersage, kleiner ist besser.
 
 | Strategie | Punkte je Saison | gegen heute | 95-%-Bereich | RPS | exakt | Remis-Tipps | 21/22 | 22/23 | 23/24 | 24/25 | 25/26 |
@@ -50,3 +51,20 @@ neu gezogen). RPS: Güte der 1-X-2-Vorhersage, kleiner ist besser.
 * xG-Elo ohne Remis-Tipps gegen den heutigen Tipp, je Saison: 2016/17–2020/21 +33,6 ± 19,6; 2021/22–2025/26 +8,4 ± 16,4;
   alle 3186 Spiele seit 2016/17 +20,6 ± 12,3. Über den langen Zeitraum ist das der einzige belegte Gewinn.
 
+## bundesliga-prognose.de
+
+Die Seite rechnet aus alten Ergebnissen mit Heim- und Auswärtsstärke und zeigt zu jedem vergangenen Spiel ihren Tipp neben
+dem Ergebnis. Dieselben 1530 Spiele, Regel 4/3/2 (`research/bundesliga_prognose.py`):
+
+| Tipp | Punkte je Saison | gegen xG-Elo | 95-%-Bereich | exakt | Tendenz richtig | Remis-Tipps | 21/22 | 22/23 | 23/24 | 24/25 | 25/26 |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| Mehrheit aus xG-Elo, Quoten und bundesliga-prognose.de, als 2:1 | 413,4 | +2,4 | -4 bis +9 | 8,9 % | 52,9 % | 0 % | 402 | 419 | 413 | 400 | 433 |
+| Quotenfavorit immer 2:1 | 412,4 | +1,4 | -10 bis +13 | 8,8 % | 52,9 % | 0 % | 398 | 412 | 420 | 403 | 429 |
+| xG-Elo (Webseite), ohne Remis-Tipps | 411,0 | – | – | 9,0 % | 52,4 % | 0 % | 399 | 419 | 406 | 400 | 431 |
+| Quoten vorab | 408,2 | -2,8 | -16 bis +9 | 7,9 % | 52,9 % | 0 % | 385 | 408 | 418 | 413 | 417 |
+| ihre Tendenz, als 2:1 getippt, ihre Remis durch xG-Elo ersetzt | 399,2 | -11,8 | -27 bis +4 | 8,8 % | 50,7 % | 0 % | 396 | 395 | 397 | 387 | 421 |
+| bundesliga-prognose.de | 358,0 | -53,0 | -77 bis -30 | 7,7 % | 46,7 % | 18 % | 348 | 359 | 378 | 342 | 363 |
+| Immer 2:1 | 347,2 | -63,8 | -86 bis -42 | 7,8 % | 44,1 % | 0 % | 379 | 368 | 338 | 299 | 352 |
+
+Laufende Saison, 126 Spiele: bundesliga-prognose.de 138 Punkte, xG-Elo 189. Ob die Seite alte Tipps nachträglich neu
+rechnet, ließ sich nicht prüfen; ein Vorteil daraus würde ihr Ergebnis nur zu gut aussehen lassen.
