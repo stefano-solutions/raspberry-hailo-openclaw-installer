@@ -107,7 +107,8 @@ class PagesTest(unittest.TestCase):
         self.assertEqual(lines[0].split(",")[:5], ["Date", "Home", "Away", "Tip", "ExpectedPoints"])
         self.assertGreater(len(lines), 1)
         self.assertRegex(lines[1].split(",")[3], r"^[0-4]:[0-4]$")
-        self.assertEqual(lines[0].split(",")[-2:], ["FavouriteTip", "FavouriteExpectedPoints"])
+        self.assertEqual(lines[0].split(",")[9:], ["FavouriteTip", "FavouriteExpectedPoints", "KickoffGermanTime",
+                                                   "MarketTip", "MarketExpectedPoints"])
 
     def test_xg_table_shows_luck(self):
         text = get("/tabelle?saison=2015")[2].decode()

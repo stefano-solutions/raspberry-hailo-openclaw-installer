@@ -448,7 +448,7 @@ Umgebungsvariablen. Für die Dienste trägt man sie in `~/.local/share/xgelo/xge
 ## Entwicklung
 
 ```bash
-python3 -m unittest discover -s tests -t .     # 233 Tests, knapp eine Minute auf dem Pi
+python3 -m unittest discover -s tests -t .     # 237 Tests, knapp eine Minute auf dem Pi
 ```
 
 Die Tests nutzen **synthetische** Saisons (`tests/synthetic.py`). Die Vereine je Saison

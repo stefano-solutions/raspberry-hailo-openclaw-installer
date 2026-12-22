@@ -1,12 +1,13 @@
 """Kicktipp advice: the points rule, the favourite's tip, the backtest and the page."""
 
 import os
+import sqlite3
 import tempfile
 import unittest
 from unittest import mock
 
 from xgelo import db, kicktipp, model
-from xgelo.web import render
+from xgelo.web import queries, render
 from tests import synthetic
 
 # a user's table of the standard rule (rows: tip, columns: result) for the 15 results up to four goals
@@ -117,6 +118,32 @@ class AdviceTest(unittest.TestCase):
         self.assertIn("<h1>Kicktipp</h1>", html)
         self.assertIn('<b class="tip">', html)
         self.assertIn('href="/kicktipp"', html)
+
+    def test_market_tip_marks(self):
+        self.assertEqual(render._market_class([2, 1], (2, 1)), "")
+        self.assertEqual(render._market_class([2, 1], (1, 0)), "diff")
+        self.assertEqual(render._market_class([2, 1], (1, 2)), "other")
+        m = {"tip": [1, 0], "ev": 1.2, "p_over": None, "taken_at": "2026-12-22 08:00:00", "source": "x"}
+        self.assertIn("vorläufig", render._market_cell(m, [2, 1]))
+        self.assertNotIn("vorläufig", render._market_cell({**m, "p_over": 0.5}, [2, 1]))
+
+    def test_match_page_shows_the_tip(self):
+        mid, a = next(iter(self.data["advice"].items()))
+        html = render.match_page(self.conn, {}, mid)
+        self.assertIn("<h2>Kicktipp</h2>", html)
+        self.assertIn(f'<b class="tip">{a["tip"][0]}:{a["tip"][1]}</b>', html)
+
+    def test_kickoff_time_only_where_fixed(self):
+        conn = sqlite3.connect(":memory:")
+        conn.execute("CREATE TABLE matches(season, kickoff)")
+        far = "2099-03-07 14:30:00"
+        conn.executemany("INSERT INTO matches VALUES(2098, ?)", [(far,)] * 9 + [("2099-01-10 19:30:00",)])
+        self.assertFalse(queries.kickoff_fixed(conn, {"season": 2098, "kickoff": far}))
+        self.assertTrue(queries.kickoff_fixed(conn, {"season": 2098, "kickoff": "2099-01-10 19:30:00"}))
+        conn.close()
+        m = {"kickoff": "2026-12-22 19:30:00", "timed": True}
+        self.assertEqual(render.when_de(m), "Di 22.12.2026 · 20:30")
+        self.assertNotIn("20:30", render.when_de({**m, "timed": False}))
 
     def test_reading_time_in_german_time(self):
         self.assertEqual(render.local_time("2026-12-22 23:29:49"), "23.12.2026 00:29")

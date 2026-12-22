@@ -423,6 +423,90 @@ table.kicktipp b.tip { display: inline-block; min-width: 40px; padding: 2px 8px;
   background: var(--accent); color: var(--accent-ink); font-size: 15px; text-align: center; }
 table.kicktipp td.small, table.kicktipp small { font-size: 12px; }
 table.kicktipp td { vertical-align: middle; }
+table.kicktipp td.when, table.kicktipp td.market { white-space: nowrap; }
+table.kicktipp small.fav { display: block; }
+b.tip, b.mk { display: inline-block; min-width: 40px; padding: 2px 8px; border-radius: 6px; text-align: center; }
+b.tip { background: var(--accent); color: var(--accent-ink); }
+b.mk { border: 1px solid transparent; padding: 1px 7px; }
+b.mk.diff { border-color: var(--rule); background: var(--bg-2); }
+b.mk.other { border-color: var(--warn-rule); background: var(--warn-bg); color: var(--warn-ink); }
+.legend b.mk { min-width: 0; padding: 0 5px; }
+table.kicktipp-one { max-width: 560px; }
+table.kicktipp-one th[scope="row"] { font-weight: 500; }
+.phone-only { display: none; }
+/* --- phones: one compact block per game instead of a table wider than the screen --- */
+@media (max-width: 640px) {
+  .phone-only { display: block; }
+  .wide-only { display: none; }
+  form.inline label, form.inline select { min-width: 0; max-width: 100%; }
+  table.plain th, table.plain td { padding-left: 6px; padding-right: 6px; }
+  table.matches, table.fixtures-table { min-width: 0; }
+  table.matches, table.fixtures-table, table.kicktipp { display: block; }
+  table.matches > tbody, table.fixtures-table > tbody, table.kicktipp > tbody { display: block; }
+  table.matches > thead, table.fixtures-table > thead, table.kicktipp > thead { display: none; }
+  table.matches > tbody > tr > td, table.fixtures-table > tbody > tr > td, table.kicktipp > tbody > tr > td {
+    border: 0; padding: 0; width: auto; }
+  table.matches > tbody > tr > td.opt, table.fixtures-table > tbody > tr > td.opt, table.fixtures-table > tbody > tr > td.r,
+  table.kicktipp > tbody > tr > td.opt, table.xg-table .opt { display: none; }
+  table.matches > tbody > tr, table.fixtures-table > tbody > tr, table.kicktipp > tbody > tr {
+    display: grid; align-items: center; border-bottom: 1px solid var(--hair); }
+  table.kicktipp td.when, table.fixtures-table td.when { font-size: 12.5px; }
+
+  table.kicktipp-one th, table.kicktipp-one td { padding-left: 3px; padding-right: 3px; }
+  table.kicktipp-one th { white-space: normal; }
+
+  table.kicktipp > tbody > tr { grid-template-columns: auto auto 1fr auto; gap: 2px 9px; padding: 8px 0;
+    grid-template-areas: "when when when tip" "pair pair pair tip" "ev tend draw market"; }
+  table.kicktipp td.when { grid-area: when; }
+  table.kicktipp td.pair { grid-area: pair; font-weight: 600; }
+  table.kicktipp td.tip-cell { grid-area: tip; }
+  table.kicktipp td.tip-cell b.tip { font-size: 18px; min-width: 52px; }
+  table.kicktipp td.ev, table.kicktipp td.tend, table.kicktipp td.draw { font-size: 12.5px; color: var(--ink-2); text-align: left; }
+  table.kicktipp td.ev { grid-area: ev; }
+  table.kicktipp td.ev::after { content: " Pkt"; }
+  table.kicktipp td.tend { grid-area: tend; }
+  table.kicktipp td.tend::before { content: "Tendenz "; }
+  table.kicktipp td.draw { grid-area: draw; }
+  table.kicktipp td.draw::before { content: "Remis "; }
+  table.kicktipp td.market { grid-area: market; font-size: 13px; }
+  table.kicktipp td.market::before { content: "Markt "; color: var(--ink-2); font-size: 12.5px; }
+  table.kicktipp td.market.early::before { content: "Markt vorl. "; }
+  table.kicktipp td.market small, table.kicktipp small.fav { display: none; }
+
+  table.fixtures-table > tbody > tr { grid-template-columns: 1fr 44px 44px 44px; gap: 0 4px; padding: 7px 0;
+    grid-template-areas: "when h1 hx h2" "home p1 px p2" "away p1 px p2"; }
+  table.fixtures-table > tbody > tr > td { white-space: normal; }
+  table.fixtures-table td.when { grid-area: when; }
+  table.fixtures-table td.home { grid-area: home; font-weight: 600; }
+  table.fixtures-table td.away { grid-area: away; font-weight: 600; }
+  table.fixtures-table td.p1 { grid-area: p1; }
+  table.fixtures-table td.px { grid-area: px; }
+  table.fixtures-table td.p2 { grid-area: p2; }
+  table.fixtures-table td.n::before { display: block; font-size: 11px; color: var(--ink-2); }
+  table.fixtures-table td.p1::before { content: "1"; }
+  table.fixtures-table td.px::before { content: "X"; }
+  table.fixtures-table td.p2::before { content: "2"; }
+
+  table.matches > tbody > tr { grid-template-columns: 1fr auto 1fr; gap: 2px 10px; padding: 10px 0;
+    grid-template-areas: "when when change" "home res away" "xgh res xga" "bar bar bar"; }
+  table.matches td.when { grid-area: when; }
+  table.matches td.change { grid-area: change; }
+  table.matches td.home { grid-area: home; text-align: right; }
+  table.matches td.away { grid-area: away; }
+  table.matches td.res { grid-area: res; }
+  table.matches td.xgh { grid-area: xgh; }
+  table.matches td.xga { grid-area: xga; text-align: left; }
+  table.matches td.xg::before { content: "xG "; }
+  table.matches td.bar-cell { grid-area: bar; margin-top: 4px; }
+
+  table.api, table.api tbody, table.api tr, table.api td { display: block; }
+  table.api thead { display: none; }
+  table.api tr { border-bottom: 1px solid var(--hair); padding: 8px 0; }
+  table.api td { border: 0; padding: 2px 0; }
+
+  table.xg-table thead th { white-space: normal; }
+  table.xg-table th, table.xg-table td { padding-left: 4px; padding-right: 4px; }
+}
 @media print {
   header.top nav, form.inline, footer, details.table-view summary { display: none; }
   header.top { position: static; }

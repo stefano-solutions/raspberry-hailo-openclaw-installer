@@ -1,17 +1,19 @@
 """HTML pages. Plain string building, no template engine (stdlib only)."""
 
 import hashlib
+import json
 from datetime import date, datetime, timezone
 from html import escape as h
 from pathlib import Path
 
 from .. import __version__, config, db, manual, promotions
 from ..model import round_half_up
+from ..sources import odds
 from . import charts, facts, queries
 
 WEEKDAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
-NAV = [("/", "Rangliste"), ("/spiele", "Spiele"), ("/vorschau", "Vorschau"), ("/duell", "Duelle"),
-       ("/tabelle", "xG-Tabelle"), ("/kicktipp", "Kicktipp"), ("/fakten", "Fakten"),
+NAV = [("/", "Rangliste"), ("/kicktipp", "Kicktipp"), ("/spiele", "Spiele"), ("/vorschau", "Vorschau"), ("/duell", "Duelle"),
+       ("/tabelle", "xG-Tabelle"), ("/fakten", "Fakten"),
        ("/aufstieg", "Auf- & Abstieg"), ("/system", "System"), ("/api", "API")]
 BUCKETS = config.BUCKET_LABELS
 # where the xG of a game come from
@@ -93,6 +95,12 @@ def local_time(utc: str) -> str:
         return dt.astimezone(ZoneInfo("Europe/Berlin")).strftime("%d.%m.%Y %H:%M")
     except Exception:                       # no time zone data installed
         return dt.strftime("%d.%m.%Y %H:%M") + " UTC"
+
+
+def when_de(m: dict) -> str:
+    """Date of a game, with the kickoff in German time where it is fixed (queries.fixtures)."""
+    day = date_de(m["kickoff"])
+    return f'{day} · {local_time(m["kickoff"])[11:]}' if m.get("timed") else day
 
 
 def season_label(s: int) -> str:
@@ -309,10 +317,11 @@ def ranking_page(conn, meta: dict, raw: str | None) -> str:
     fixtures = queries.fixtures(conn)[:9]
     fx = []
     for m in fixtures:
-        fx.append(f'<li><a href="/spiel/{h(m["id"])}"><span class="when">{date_de(m["kickoff"])}</span>'
+        fx.append(f'<li><a href="/spiel/{h(m["id"])}"><span class="when">{when_de(m)}</span>'
                   f'<span class="pair">{h(m["home_name"])} – {h(m["away_name"])}</span></a>'
                   f'{outcome_bar(m["p_home"], m["p_draw"], m["p_away"], caption=True)}</li>')
-    aside = ('<aside class="next"><h2>Nächste Spiele</h2><ul class="fixtures">' + "".join(fx)
+    aside = ('<aside class="next"><h2>Nächste Spiele</h2><p class="legend">Prozente für das xG-Ergebnis. Für echte '
+             'Ergebnisse, mit Tipp: <a href="/kicktipp">Kicktipp</a>.</p><ul class="fixtures">' + "".join(fx)
              + '</ul><p><a href="/vorschau">Alle offenen Partien mit xG-Ergebnis-Wahrscheinlichkeiten →</a></p></aside>'
              if fx else '<aside class="next"><h2>Nächste Spiele</h2><p class="muted">Keine offenen Partien.</p></aside>')
     hfa = queries.hfa_on(conn, on)
@@ -331,8 +340,8 @@ xG-Ergebnis statt mit den echten Toren. <a href="/system">So funktioniert das Sy
 
 def _match_row(m: dict, focus: str | None = None) -> str:
     played = m["xr_home"] is not None
-    home_cls = ' class="focus"' if focus == m["home"] else ""
-    away_cls = ' class="focus"' if focus == m["away"] else ""
+    home_cls = " focus" if focus == m["home"] else ""
+    away_cls = " focus" if focus == m["away"] else ""
     waiting = not played and m.get("goals_home") is not None and m.get("goals_away") is not None
     hint = f' title="gespielt {m["goals_home"]}:{m["goals_away"]}, xG fehlen noch"' if waiting else ""
     real = real_score(m)
@@ -345,13 +354,13 @@ def _match_row(m: dict, focus: str | None = None) -> str:
         d = -d
     grid = prob_grid(m["buckets"], (m["xr_home"], m["xr_away"]) if played else None)
     return (f'<tr><td class="when">{date_de(m["kickoff"])}</td>'
-            f'<td{home_cls}>{team_link(m["home"], m["home_name"])}</td>'
-            f'<td class="n xg">{xg(m["xg_home"])}</td><td class="res">{res}</td><td class="n xg">{xg(m["xg_away"])}</td>'
-            f'<td{away_cls}>{team_link(m["away"], m["away_name"])}</td>'
-            f'<td class="n muted">{num(m["elo_home"])}<br>{num(m["elo_away"])}</td>'
-            f'<td class="n">{pct(m["e_home"])}</td>'
+            f'<td class="home{home_cls}">{team_link(m["home"], m["home_name"])}</td>'
+            f'<td class="n xg xgh">{xg(m["xg_home"])}</td><td class="res">{res}</td><td class="n xg xga">{xg(m["xg_away"])}</td>'
+            f'<td class="away{away_cls}">{team_link(m["away"], m["away_name"])}</td>'
+            f'<td class="n muted opt">{num(m["elo_home"])}<br>{num(m["elo_away"])}</td>'
+            f'<td class="n opt">{pct(m["e_home"])}</td>'
             f'<td class="bar-cell">{outcome_bar(m["p_home"], m["p_draw"], m["p_away"], caption=True) if m["p_home"] is not None else ""}</td>'
-            f'<td class="grid-cell">{grid}</td><td class="n">{delta(d)}</td></tr>')
+            f'<td class="grid-cell opt">{grid}</td><td class="n change">{delta(d)}</td></tr>')
 
 
 MATCH_HEAD = ('<thead><tr><th>Datum</th><th>Heim</th><th class="n">xG</th><th title="Gerundetes xG-Ergebnis, '
@@ -420,9 +429,11 @@ def matches_page(conn, meta: dict, season: str | None, team: str | None) -> str:
     title = f"Spiele {names[team]['name']}" if team else f"Spiele {season_label(sel_season)}"
     body = f"""<section class="head"><h1>{h(title)}</h1>
 <p class="sub">{total} Partien · xG am Spielende, auf ganze Zahlen gerundet = xG-Ergebnis</p>{form}</section>
-<p class="legend">Das Raster zeigt vor jedem Spiel die Wahrscheinlichkeit jedes xG-Ergebnisses: Zeilen = Heim-Tore
+<p class="legend wide-only">Das Raster zeigt vor jedem Spiel die Wahrscheinlichkeit jedes xG-Ergebnisses: Zeilen = Heim-Tore
 0, 1, 2, 3, X · Spalten = Gast-Tore 0, 1, 2, 3, X · <b>X</b> = 4 oder mehr. Das tatsächliche xG-Ergebnis ist umrahmt;
 unter dem xG-Ergebnis steht das echte.</p>
+<p class="legend phone-only">Balken: 1 · X · 2 vor dem Spiel, nach xG-Ergebnis. Oben rechts die
+Elo-Änderung {"des Vereins" if team else "des Heimteams"}. Alle Wahrscheinlichkeiten: auf das Ergebnis tippen.</p>
 {"".join(parts) or '<p class="empty">Keine Spiele.</p>'}"""
     return page(title, body, "/spiele", meta)
 
@@ -563,6 +574,40 @@ def _opponent(r: dict, key: str) -> str:
     return f'{"gegen" if home else "bei"} {h(r["away_name"] if home else r["home_name"])}'
 
 
+def _tip_card(conn, m: dict) -> str:
+    """Kicktipp tip of an open game, next to the market's tip and odds."""
+    a = ((db.get_meta(conn, "kicktipp") or {}).get("advice") or {}).get(m["id"])
+    if not a:
+        return ""
+    mk = a.get("market")
+    rows = [("xG-Elo", a, "")]
+    note = ""
+    if mk:
+        rows.append(("Buchmacher", mk, _market_class(a["tip"], mk["tip"])))
+        r = odds.reading(conn, m["id"], config.ODDS_HOURS_BEFORE)
+        raw = json.loads(r["raw"] or "{}") if r else {}
+        parts = []
+        if len(raw.get("1x2") or ()) == 3:
+            parts.append("Quoten " + " · ".join(f"{k} {dec(v, 2)}" for k, v in zip("1X2", raw["1x2"])))
+        if len(raw.get("ou") or ()) == 2:
+            parts.append(f'über 2,5 Tore {dec(raw["ou"][0], 2)}, unter {dec(raw["ou"][1], 2)}')
+        elif mk["p_over"] is None:
+            parts.append(f"<b>vorläufig</b>: {NO_TOTALS}")
+        parts.append(f'Stand {local_time(mk["taken_at"])}')
+        note = f'<p class="legend">{" · ".join(parts)}</p>'
+    else:
+        note = '<p class="legend">Für dieses Spiel gibt es noch keine Wettquoten.</p>'
+    trs = "".join(
+        f'<tr><th scope="row">{label}</th><td class="n"><b class="{f"mk {cls}" if label != "xG-Elo" else "tip"}">{_score(x["tip"])}</b></td>'
+        f'<td class="n">{dec(x["ev"], 2)}</td><td class="n">{pct(x["p_home"])}</td><td class="n">{pct(x["p_draw"])}</td>'
+        f'<td class="n">{pct(x["p_away"])}</td></tr>' for label, x, cls in rows)
+    alt = " · ".join(f"{t0}:{t1} ({dec(ev, 2)})" for t0, t1, ev in a["alternatives"])
+    return f"""<section class="card"><div class="card-head"><h2>Kicktipp</h2><a href="/kicktipp">alle Tipps</a></div>
+<table class="plain kicktipp-one"><thead><tr><th></th><th class="n">Tipp</th><th class="n" title="erwartete Punkte">erw. Pkt</th>
+<th class="n">1</th><th class="n">X</th><th class="n">2</th></tr></thead><tbody>{trs}</tbody></table>{note}
+<p class="legend">Andere Tipps von xG-Elo (erwartete Punkte): {alt}<br>Prozente hier für das echte Ergebnis, im Raster darunter für das xG-Ergebnis.</p></section>"""
+
+
 def match_page(conn, meta: dict, match_id: str) -> str | None:
     m = queries.match(conn, match_id)
     if m is None or m["elo_home"] is None:
@@ -571,6 +616,7 @@ def match_page(conn, meta: dict, match_id: str) -> str | None:
     md = next((r["matchday"] for r in season_rows if r["id"] == m["id"]), None)
     played = m["xr_home"] is not None
     waiting = not played and m["goals_home"] is not None and m["goals_away"] is not None
+    m["timed"] = not played and not waiting and queries.kickoff_fixed(conn, m)
     status = (f'gespielt {m["goals_home"]}:{m["goals_away"]}, xG fehlen noch' if waiting
               else "noch nicht gespielt")
     real = real_score(m)
@@ -578,7 +624,7 @@ def match_page(conn, meta: dict, match_id: str) -> str | None:
              f'{f" · echt {real}" if real else ""}</small></div>' if played
              else f'<div class="res open">–<span>:</span>–<small>{status}</small></div>')
     head = f"""<section class="head"><h1>{h(m["home_name"])} – {h(m["away_name"])}</h1>
-<p class="sub">{date_de(m["kickoff"])} · {md}. Spieltag · Saison {season_label(m["season"])}{
+<p class="sub">{when_de(m)} · {md}. Spieltag · Saison {season_label(m["season"])}{
 f" · xG von {h(source_label(m['source']))}" if played else ""}</p></section>
 <div class="scoreboard"><div class="side">{team_link(m["home"], m["home_name"])}<b>xG {xg(m["xg_home"])}</b>
 <span>Elo {num(m["elo_home"])} {delta(m["delta"]) if played else ""}</span></div>{score}
@@ -613,7 +659,8 @@ Elo-Erwartung {pct(m["e_home"])}<br>Wahrscheinlichste xG-Ergebnisse: {top}</p></
             links.append(f'<a href="/spiel/{h(nxt["id"])}" title="{date_de(nxt["kickoff"])}">'
                          f'nächstes Spiel: {_opponent(nxt, key)} →</a>')
         nav.append('<div>' + " ".join(links) + "</div>")
-    body = (head + f'<div class="cols even">{probs}{calc}</div>'
+    tip = "" if played or waiting else _tip_card(conn, m)
+    body = (head + tip + f'<div class="cols even">{probs}{calc}</div>'
             + f'<section class="card"><h2>Verlauf {season_label(m["season"])}</h2>{chart}</section>'
             + f'<nav class="pager">{"".join(nav)}</nav>')
     return page(f'{m["home_name"]} – {m["away_name"]}', body, "/spiele", meta)
@@ -630,16 +677,19 @@ def fixtures_page(conn, meta: dict) -> str:
         cells = "".join(f'<td class="n r" style="--p:{_heat(m["buckets"][a][b])}" '
                         f'title="{BUCKETS[a]}:{BUCKETS[b]}">{round_half_up(m["buckets"][a][b] * 100)}</td>'
                         for a in range(size) for b in range(size)) if len(m["buckets"]) == size else ""
-        trs.append(f'<tr><td class="when"><a href="/spiel/{h(m["id"])}">{date_de(m["kickoff"])}</a></td>'
-                   f'<td>{team_link(m["home"], m["home_name"])}</td><td>{team_link(m["away"], m["away_name"])}</td>'
-                   f'<td class="n">{pct(m["e_home"])}</td><td class="n">{pct(m["p_home"])}</td>'
-                   f'<td class="n">{pct(m["p_draw"])}</td><td class="n">{pct(m["p_away"])}</td>{cells}</tr>')
+        trs.append(f'<tr><td class="when"><a href="/spiel/{h(m["id"])}">{when_de(m)}</a></td>'
+                   f'<td class="home">{team_link(m["home"], m["home_name"])}</td><td class="away">{team_link(m["away"], m["away_name"])}</td>'
+                   f'<td class="n opt">{pct(m["e_home"])}</td><td class="n p1">{pct(m["p_home"])}</td>'
+                   f'<td class="n px">{pct(m["p_draw"])}</td><td class="n p2">{pct(m["p_away"])}</td>{cells}</tr>')
     table = (f'<div class="scroll"><table class="fixtures-table">{head}<tbody>{"".join(trs)}</tbody></table></div>'
              if trs else '<p class="empty">Keine offenen Partien.</p>')
     body = f"""<section class="head"><h1>Vorschau</h1>
 <p class="sub">{len(rows)} offene Partien · berechnet mit den aktuellen Ratings, Heimvorteil {num(meta.get("hfa"))} ·
 <a href="/api/vorschau.csv">CSV</a></p></section>
-<p class="legend">Spalten <b>H:G</b> = Wahrscheinlichkeit des xG-Ergebnisses in Prozent (gerundet), X = 4 oder mehr.</p>
+<p class="legend wide-only">Spalten <b>H:G</b> = Wahrscheinlichkeit des xG-Ergebnisses in Prozent (gerundet), X = 4 oder mehr.</p>
+<p class="legend phone-only">1 · X · 2 = Wahrscheinlichkeit nach xG-Ergebnis. Die einzelnen Ergebnisse stehen auf der Seite des
+Spiels: auf das Datum tippen.</p>
+<p class="legend">Spiele ohne Uhrzeit sind noch nicht genau angesetzt.</p>
 {table}"""
     return page("Vorschau", body, "/vorschau", meta)
 
@@ -668,13 +718,26 @@ MODEL_LABELS = {
 STRATEGY_LABELS = {"expected": "meiste erw. Punkte", "without_draws": "ohne Remis", "favourite": "Favorit 2:1"}
 
 
-def _market_cell(m: dict | None) -> str:
+NO_TOTALS = "Quote für über/unter 2,5 Tore fehlt noch, gerechnet mit 2,75 Toren"
+
+
+def _market_class(tip, market_tip) -> str:
+    """'' = same tip, 'diff' = another score, 'other' = another winner."""
+    if tuple(tip) == tuple(market_tip):
+        return ""
+    sign = lambda t: (t[0] > t[1]) - (t[0] < t[1])
+    return "diff" if sign(tip) == sign(market_tip) else "other"
+
+
+def _market_cell(m: dict | None, tip) -> str:
     if not m:
         return '<span class="muted">–</span>'
     stand = local_time(m["taken_at"])
-    when = stand[:6] + " " + stand[11:]
-    return (f'<b>{_score(m["tip"])}</b><br><small class="muted" title="Quelle {h(m["source"])}, Stand {h(stand)}">'
-            f'{dec(m["ev"], 2)} · {when}</small>')
+    cls = _market_class(tip, m["tip"])
+    hint = {"": "gleicher Tipp", "diff": "gleicher Sieger, anderes Ergebnis", "other": "anderer Sieger"}[cls]
+    early = f' · <span title="{NO_TOTALS}">vorläufig</span>' if m["p_over"] is None else ""
+    return (f'<b class="mk {cls}" title="{hint}">{_score(m["tip"])}</b> '
+            f'<small class="muted" title="Quelle {h(m["source"])}, Stand {h(stand)}">{dec(m["ev"], 2)}{early}</small>')
 
 
 def _models_section(models: dict | None) -> str:
@@ -737,16 +800,16 @@ def kicktipp_page(conn, meta: dict) -> str:
             a = advice[m["id"]]
             alt = " · ".join(f"{_score(t)} {dec(ev, 2)}" for t0, t1, ev in a["alternatives"] for t in [(t0, t1)])
             fav = a.get("favourite") or a["tip"]
-            note = (f'<br><small class="muted">Favorit {_score(fav)}: {dec(a["favourite_ev"], 2)}</small>'
+            note = (f'<small class="muted fav">Favorit {_score(fav)}: {dec(a["favourite_ev"], 2)}</small>'
                     if fav != a["tip"] else "")
             trs.append(
-                f'<tr><td class="when"><a href="/spiel/{h(m["id"])}">{date_de(m["kickoff"])}</a></td>'
-                f'<td>{team_link(m["home"], m["home_name"])} – {team_link(m["away"], m["away_name"])}</td>'
-                f'<td class="n"><b class="tip">{_score(a["tip"])}</b></td>'
-                f'<td class="n">{dec(a["ev"], 2)}{note}</td>'
-                f'<td class="n">{pct(a["p_tendency"])}</td><td class="n muted">{pct(a["p_draw"])}</td>'
-                f'<td class="n">{_market_cell(a.get("market"))}</td>'
-                f'<td class="muted small">{alt}</td></tr>')
+                f'<tr><td class="when"><a href="/spiel/{h(m["id"])}">{when_de(m)}</a></td>'
+                f'<td class="pair">{team_link(m["home"], m["home_name"])} – {team_link(m["away"], m["away_name"])}</td>'
+                f'<td class="n tip-cell"><b class="tip">{_score(a["tip"])}</b></td>'
+                f'<td class="n ev">{dec(a["ev"], 2)}{note}</td>'
+                f'<td class="n tend">{pct(a["p_tendency"])}</td><td class="n muted draw">{pct(a["p_draw"])}</td>'
+                f'<td class="n market{" early" if (a.get("market") or {"p_over": 1})["p_over"] is None else ""}">{_market_cell(a.get("market"), a["tip"])}</td>'
+                f'<td class="muted small opt">{alt}</td></tr>')
         title = f"{md}. Spieltag" if md else "Offene Spiele"
         parts.append(f'<h2>{title}</h2><div class="scroll"><table class="plain kicktipp"><thead><tr>'
                      '<th>Datum</th><th>Spiel</th><th class="n">Tipp</th>'
@@ -759,6 +822,13 @@ def kicktipp_page(conn, meta: dict) -> str:
     if not parts:
         parts.append('<p class="empty">Keine offenen Partien mit Tipp – das nächste Update rechnet sie.</p>')
 
+    shown = [advice[m["id"]].get("market") for games in list(groups.values())[:3] for m in games]
+    market_note = ""
+    if any(shown):
+        stand = local_time(max(x["taken_at"] for x in shown if x))
+        market_note = ('<p class="legend"><b>Markt</b> = Tipp nach den Wettquoten: <b class="mk diff">1:0</b> anderes Ergebnis, '
+                       f'<b class="mk other">1:0</b> anderer Sieger als xG-Elo. Quoten vom {stand}.'
+                       + (f" Vorläufig: {NO_TOTALS}." if any(x and x["p_over"] is None for x in shown) else "") + "</p>")
     bt = data.get("backtest")
     evidence = ""
     if bt:
@@ -792,11 +862,12 @@ Punkte nach der Regel {rule[0]}/{rule[1]}/{rule[2]}.</p>
     body = f"""<section class="head"><h1>Kicktipp</h1>
 <p class="sub">Was tippen? Punkte nach der Kicktipp-Standardregel: exaktes Ergebnis {rule[0]}, richtige Tordifferenz
 {rule[1]} (nicht bei Remis), richtige Tendenz {rule[2]}. <a href="/api/kicktipp.csv">CSV</a></p></section>
+{market_note}
+{"".join(parts)}
 <p class="note"><b>Kurz:</b> Der Tipp ist der Siegtipp mit den meisten erwarteten Kicktipp-Punkten nach den
 xG-Ergebnis-Wahrscheinlichkeiten von xG-Elo. Meist ist das 2:1 bzw. 1:2: Alle Siegtipps teilen sich die Tendenz-Punkte, ein
 Tor Vorsprung ist der häufigste Sieg und 2:1 dabei das häufigste Ergebnis; bei klaren Favoriten 3:1. Remis werden nicht
 getippt, sie haben in der Rückrechnung unten Punkte gekostet. Die Zahlen neben dem Tipp gelten für echte Ergebnisse.</p>
-{"".join(parts)}
 {evidence}
 {_models_section(data.get("models"))}
 <section class="card"><h2>Woher die Quoten kommen</h2>
@@ -929,22 +1000,23 @@ def table_page(conn, meta: dict, season: str | None) -> str:
     rows = queries.xg_table(conn, sel)
     trs = "".join(
         f'<tr><td class="n">{r["rank"]}</td><td>{team_link(r["key"], r["name"])}</td><td class="n">{r["games"]}</td>'
-        f'<td class="n">{r["w"]}</td><td class="n">{r["d"]}</td><td class="n">{r["l"]}</td>'
-        f'<td class="n">{r["gf"]}:{r["ga"]}</td><td class="n">{delta(r["gf"] - r["ga"])}</td>'
-        f'<td class="n"><b>{r["pts"]}</b></td><td class="n muted">{xg(r["xgf"])}:{xg(r["xga"])}</td>'
+        f'<td class="n opt">{r["w"]}</td><td class="n opt">{r["d"]}</td><td class="n opt">{r["l"]}</td>'
+        f'<td class="n">{r["gf"]}:{r["ga"]}</td><td class="n opt">{delta(r["gf"] - r["ga"])}</td>'
+        f'<td class="n"><b>{r["pts"]}</b></td><td class="n muted opt">{xg(r["xgf"])}:{xg(r["xga"])}</td>'
         f'{_luck_cells(r)}</tr>'
         for r in rows)
     form = (f'<form class="inline" method="get" action="/tabelle"><label>Saison '
             f'{select("saison", [(s, season_label(s)) for s in reversed(seasons)], sel)}</label><button>Anzeigen</button></form>')
     body = f"""<section class="head"><h1>xG-Tabelle {season_label(sel)}</h1>
 <p class="sub">Die Tabelle, wenn jedes Spiel mit seinem gerundeten xG-Ergebnis geendet hätte.</p>{form}</section>
-<div class="scroll"><table class="plain"><thead><tr><th class="n">#</th><th>Verein</th><th class="n">Sp.</th>
-<th class="n">S</th><th class="n">U</th><th class="n">N</th><th class="n">xG-Tore</th><th class="n">Diff.</th>
-<th class="n">Pkt</th><th class="n">xG (ungerundet)</th><th class="n" title="Punkte mit den echten Toren derselben Spiele">Pkt echt</th>
+<div class="scroll"><table class="plain xg-table"><thead><tr><th class="n">#</th><th>Verein</th><th class="n">Sp.</th>
+<th class="n opt">S</th><th class="n opt">U</th><th class="n opt">N</th><th class="n">xG-Tore</th><th class="n opt">Diff.</th>
+<th class="n">Pkt</th><th class="n opt">xG (ungerundet)</th><th class="n" title="Punkte mit den echten Toren derselben Spiele">Pkt echt</th>
 <th class="n" title="echte Punkte minus xG-Punkte: positiv = mehr Punkte geholt, als die Chancen hergaben">Glück / Pech</th>
 </tr></thead><tbody>{trs}</tbody></table></div>
 <p class="legend"><b>Glück / Pech</b>: echte Punkte minus xG-Punkte aus denselben Spielen. Ein großes Plus
-heißt: mehr Punkte geholt, als die Chancen hergaben (Effizienz, Torwart – oder Glück).</p>"""
+heißt: mehr Punkte geholt, als die Chancen hergaben (Effizienz, Torwart – oder Glück).</p>
+<p class="legend phone-only">Siege, Remis, Niederlagen und die Tordifferenz zeigt das Querformat.</p>"""
     return page(f"xG-Tabelle {season_label(sel)}", body, "/tabelle", meta)
 
 
@@ -1308,7 +1380,7 @@ def api_page(meta: dict) -> str:
     today = date.today().isoformat()
     body = f"""<section class="head"><h1>API</h1>
 <p class="sub">CSV-Schnittstellen im Stil der ClubElo-API.</p></section>
-<article class="prose"><table class="plain"><thead><tr><th>Pfad</th><th>Inhalt</th></tr></thead><tbody>
+<article class="prose"><table class="plain api"><thead><tr><th>Pfad</th><th>Inhalt</th></tr></thead><tbody>
 <tr><td><a href="/api/rangliste.csv"><code>/api/rangliste.csv</code></a> · <a href="/api/{today}"><code>/api/{today}</code></a></td>
 <td>Rangliste an einem Datum (<code>?datum=JJJJ-MM-TT</code>): Rank, Club, Country, Level, Elo, From, To</td></tr>
 <tr><td><a href="/api/verein/bayern-muenchen.csv"><code>/api/verein/&lt;verein&gt;.csv</code></a> · <a href="/api/Bayern"><code>/api/Bayern</code></a></td>
@@ -1317,6 +1389,8 @@ def api_page(meta: dict) -> str:
 <td>Alle Spiele (<code>?saison=2020</code>): xG, xG-Ergebnis, Elo vorher, HFA, Wahrscheinlichkeiten, ΔElo</td></tr>
 <tr><td><a href="/api/vorschau.csv"><code>/api/vorschau.csv</code></a> · <a href="/api/Fixtures"><code>/api/Fixtures</code></a></td>
 <td>Offene Partien mit 1X2 und den 25 xG-Ergebnis-Wahrscheinlichkeiten (R:0-0 … R:X-X)</td></tr>
+<tr><td><a href="/api/kicktipp.csv"><code>/api/kicktipp.csv</code></a></td>
+<td>Kicktipp-Tipps der offenen Partien: Tipp, erwartete Punkte, Wahrscheinlichkeiten, Anstoß (deutsche Zeit), Tipp nach Wettquoten</td></tr>
 <tr><td><a href="/api/duelle.csv"><code>/api/duelle.csv</code></a></td>
 <td>Jeder gegen jeden: alle Paarungen der aktuellen Vereine mit den Ratings von heute, 1X2 und R:0-0 … R:X-X</td></tr>
 <tr><td><a href="/api/status.json"><code>/api/status.json</code></a></td><td>Zeitpunkt von Berechnung und letztem Abruf,

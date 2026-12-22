@@ -120,7 +120,18 @@ def fixtures(conn) -> list[dict]:
     """Games still to be played, with a forecast: no xG yet and no real result either.
     A game with a real result but no xG (OpenLigaDB while Understat is down) has been
     played; it waits for its xG (see freshness) and is no fixture."""
-    return [m for m in matches(conn, played=False) if m["p_home"] is not None and m["goals_home"] is None]
+    rows = [m for m in matches(conn, played=False) if m["p_home"] is not None and m["goals_home"] is None]
+    for m in rows:
+        m["timed"] = kickoff_fixed(conn, m)
+    return rows
+
+
+def kickoff_fixed(conn, m: dict) -> bool:
+    """False while the round only has a placeholder: the league schedules a few rounds at
+    a time, and until then the source gives all nine games the same kickoff. The last
+    rounds are really played at one time, so close to the day it counts as fixed."""
+    same = conn.execute("SELECT COUNT(*) FROM matches WHERE season = ? AND kickoff = ?", (m["season"], m["kickoff"])).fetchone()[0]
+    return same < 8 or m["kickoff"][:10] <= (date.today() + timedelta(days=21)).isoformat()
 
 
 def with_matchdays(rows: list[dict]) -> list[dict]:
