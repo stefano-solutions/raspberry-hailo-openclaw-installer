@@ -128,6 +128,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.html(render.kicktipp_page(conn, meta))
         if path == "/kicktipp/eintragen":
             return self.html(render.kicktipp_fill_page(meta, self.base_url()))
+        if path == "/kicktipp/widget":
+            return self.html(render.widget_page(meta, self.base_url()))
         if path == "/kicktipp.ics":
             return self.send(200, render.calendar(conn, self.base_url()).encode("utf-8"), "text/calendar; charset=utf-8")
         if path == "/kicktipp.user.js":
@@ -171,6 +173,9 @@ class Handler(BaseHTTPRequestHandler):
                                "played_without_xg": fresh.get("unrated", 0)},
                               ensure_ascii=False)
             return self.send(200, body.encode("utf-8"), "application/json; charset=utf-8")
+        if rest == "widget.json":             # read by static/widget.js on the iPhone
+            body = json.dumps(render.widget_data(conn, meta), ensure_ascii=False)
+            return self.send(200, body.encode("utf-8"), "application/json; charset=utf-8", cache="no-store")
         if rest == "kicktipp.json":           # read by static/kicktipp-fill.js on kicktipp.de
             advice = (db.get_meta(conn, "kicktipp") or {}).get("advice") or {}
             tips, clubs = [], set()

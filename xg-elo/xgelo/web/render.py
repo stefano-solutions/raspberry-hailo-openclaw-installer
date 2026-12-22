@@ -53,6 +53,7 @@ ASSET_TOKEN = _asset_token()
 _STATIC = Path(__file__).resolve().parent / "static"
 INLINE_CSS = (_STATIC / "style.css").read_text(encoding="utf-8")
 REMIND_MINUTES = 50                          # calendar entry before kickoff; the odds are read at 60
+WIDGET_JS = (_STATIC / "widget.js").read_text(encoding="utf-8")
 FILL_JS = (_STATIC / "kicktipp-fill.js").read_text(encoding="utf-8")
 INLINE_JS = (_STATIC / "app.js").read_text(encoding="utf-8")
 
@@ -793,6 +794,55 @@ Quoten kurz vor dem Anpfiff. Erst nach mehreren Hundert Spielen sagt ein Untersc
 <th>Spiel</th><th class="n">Ergebnis</th><th class="n">Tipp</th><th class="n">Punkte</th></tr></thead><tbody>{games}</tbody></table></div></details></section>"""
 
 
+def next_round(conn, fixtures: list[dict]) -> dict:
+    """{matchday: its open games} in time order."""
+    if not fixtures:
+        return {}
+    md_of = {r["id"]: r["matchday"] for r in queries.with_matchdays(queries.matches(conn, season=fixtures[0]["season"]))}
+    groups: dict = {}
+    for m in fixtures:
+        groups.setdefault(md_of.get(m["id"]), []).append(m)
+    return groups
+
+
+def widget_data(conn, meta: dict) -> dict:
+    """The next matchday in short, for the iPhone widget."""
+    advice = (db.get_meta(conn, "kicktipp") or {}).get("advice") or {}
+    fixtures = [m for m in queries.fixtures(conn) if m["id"] in advice]
+    matchday, games = next(iter(next_round(conn, fixtures).items()), (None, []))
+    out = []
+    for m in games:
+        tip, source = kicktipp.final_tip(advice[m["id"]], m["kickoff"])
+        out.append({"kickoff": m["kickoff"].replace(" ", "T") + "Z", "home": teams.everyday_name(m["home"]),
+                    "away": teams.everyday_name(m["away"]), "home_short": m["home_short"], "away_short": m["away_short"],
+                    "tip": _score(tip), "fresh": source == "market"})
+    season = fixtures[0]["season"] if fixtures else (queries.seasons(conn) or [0])[-1]
+    r = kicktipp.record(conn, season)
+    return {"matchday": matchday, "games": out, "record": {"games": r["games"], "points": r["final"]} if r else None,
+            "warning": "Daten nicht aktuell" if (meta.get("freshness") or {}).get("stale") else None}
+
+
+def widget_page(meta: dict, base: str) -> str:
+    warn = ("" if base.startswith("https://") else '<p class="note"><b>Achtung:</b> Bitte diese Seite über die https-Adresse '
+            "(Tailscale) öffnen und das Skript dort kopieren, sonst erreicht das Widget xG-Elo unterwegs nicht.</p>")
+    body = f"""<section class="head"><h1>iPhone-Widget</h1><p class="sub">Die Tipps des nächsten Spieltags auf dem Home- oder
+Sperrbildschirm, mit der kostenlosen App Scriptable.</p></section>{warn}
+<section class="card"><h2>Einrichten</h2><ol>
+<li><a href="https://apps.apple.com/app/scriptable/id1405459188">Scriptable</a> aus dem App Store laden.</li>
+<li>Hier das Skript kopieren:</li></ol>{copy_box("widget-code", WIDGET_JS.replace("__BASE__", base), "Skript für Scriptable", 5)}
+<ol start="3"><li>In Scriptable auf <b>+</b> tippen, einfügen, oben den Namen „Kicktipp“ vergeben und einmal starten (▶).</li>
+<li>Home-Bildschirm lange drücken, <b>Bearbeiten → Widget hinzufügen → Scriptable</b>, Größe wählen.</li>
+<li>Das neue Widget lange drücken, <b>Widget bearbeiten</b>, bei „Script“ <b>Kicktipp</b> wählen.</li></ol>
+<p>Für den Sperrbildschirm: dort lange drücken, <b>Anpassen</b>, Scriptable als Widget hinzufügen und genauso das Skript wählen.</p></section>
+<section class="card"><h2>Was es zeigt</h2><ul><li><b>Klein:</b> die nächsten fünf Tipps</li><li><b>Mittel:</b> der ganze Spieltag in Kurzform</li>
+<li><b>Groß:</b> der ganze Spieltag mit Vereinsnamen und Uhrzeiten</li><li><b>Sperrbildschirm:</b> die nächsten Spiele mit Tipp</li></ul>
+<p>Ein grüner Punkt heißt: Tipp mit Quoten kurz vor dem Anpfiff. Dazu kommen die bisher geholten Punkte, sobald Spiele gewertet
+sind. Antippen öffnet die Kicktipp-Seite.</p>
+<p class="legend">Tailscale muss auf dem iPhone an sein, sonst zeigt das Widget den letzten Stand. Wann ein Widget neu lädt, entscheidet iOS,
+meist alle 15 bis 60 Minuten. Vor dem Tippen deshalb kurz antippen und auf der Seite nachsehen.</p></section>"""
+    return page("iPhone-Widget", body, "/kicktipp", meta)
+
+
 def copy_box(box_id: str, text: str, label: str, rows: int) -> str:
     """Text field with a copy button (static/app.js)."""
     return (f'<p><button type="button" data-copy="{box_id}">Kopieren</button> <span class="muted" role="status"></span></p>'
@@ -916,12 +966,7 @@ def kicktipp_page(conn, meta: dict) -> str:
     advice = data.get("advice") or {}
     rule = data.get("rule") or list(config.KICKTIPP_POINTS)
     fixtures = [m for m in queries.fixtures(conn) if m["id"] in advice]
-    if fixtures:
-        season_rows = queries.with_matchdays(queries.matches(conn, season=fixtures[0]["season"]))
-        md_of = {r["id"]: r["matchday"] for r in season_rows}
-    groups: dict = {}
-    for m in fixtures:
-        groups.setdefault(md_of.get(m["id"]), []).append(m)
+    groups = next_round(conn, fixtures)
     parts = []
     for md, games in list(groups.items())[:3]:      # the next three matchdays
         trs = []
@@ -1001,7 +1046,7 @@ Punkte nach der Regel {rule[0]}/{rule[1]}/{rule[2]}.</p>
     body = f"""<section class="head"><h1>Kicktipp</h1>
 <p class="sub">Was tippen? Punkte nach der Kicktipp-Standardregel: exaktes Ergebnis {rule[0]}, richtige Tordifferenz
 {rule[1]} (nicht bei Remis), richtige Tendenz {rule[2]}. <a href="/api/kicktipp.csv">CSV</a></p>
-<p><a href="/kicktipp/eintragen"><b>Bei Kicktipp eintragen</b></a></p></section>
+<p><a href="/kicktipp/eintragen"><b>Bei Kicktipp eintragen</b></a> · <a href="/kicktipp/widget">iPhone-Widget</a></p></section>
 {copy}
 {market_note}
 {"".join(parts)}

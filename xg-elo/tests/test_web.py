@@ -48,7 +48,7 @@ class PagesTest(unittest.TestCase):
         paths = ["/", "/?datum=2015-03-01", "/spiele", "/spiele?saison=2014", "/spiele?saison=alle&verein=fc-koeln",
                  "/spiele?saison=kaputt", f"/spiel/{MATCH_ID}", f"/spiel/{FIXTURE_ID}", "/verein/bayern-muenchen",
                  "/verein/fc-koeln?ab=alle", "/vorschau", "/tabelle", "/tabelle?saison=2015", "/aufstieg",
-                 "/system", "/api", "/kicktipp", "/kicktipp/eintragen", "/fakten", "/fakten?saison=2016", "/duell", "/duell?heim=fc-koeln&gast=bayern-muenchen",
+                 "/system", "/api", "/kicktipp", "/kicktipp/eintragen", "/kicktipp/widget", "/fakten", "/fakten?saison=2016", "/duell", "/duell?heim=fc-koeln&gast=bayern-muenchen",
                  "/duell?heim=kaputt&gast=bayern-muenchen", "/duell?heim=fc-koeln&gast=fc-koeln"]
         for p in paths:
             status, headers, body = get(p)
@@ -118,6 +118,16 @@ class PagesTest(unittest.TestCase):
         self.assertEqual(t["source"], "xg")
         self.assertEqual(data["clubs"][teams.normalize(teams.display_name(t["home"]))], t["home"])
         self.assertIsNone(get("/api/kicktipp.csv")[1]["Access-Control-Allow-Origin"])
+
+    def test_widget_data(self):
+        data = json.loads(get("/api/widget.json")[2])
+        self.assertEqual(len(data["games"]), 9)
+        g = data["games"][0]
+        self.assertRegex(g["kickoff"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertRegex(g["tip"], r"^\d:\d$")
+        self.assertTrue(g["home_short"] and g["home"] and g["fresh"] is False)
+        self.assertIsNone(data["record"])
+        self.assertNotIn("__BASE__", get("/kicktipp/widget")[2].decode())
 
     def test_fill_helper_knows_its_own_address(self):
         ask = {"Host": "pi.example.ts.net", "X-Forwarded-Proto": "https"}
