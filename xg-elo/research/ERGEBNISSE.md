@@ -66,5 +66,7 @@ dem Ergebnis. Dieselben 1530 Spiele, Regel 4/3/2 (`research/bundesliga_prognose.
 | bundesliga-prognose.de | 358,0 | -53,0 | -77 bis -30 | 7,7 % | 46,7 % | 18 % | 348 | 359 | 378 | 342 | 363 |
 | Immer 2:1 | 347,2 | -63,8 | -86 bis -42 | 7,8 % | 44,1 % | 0 % | 379 | 368 | 338 | 299 | 352 |
 
-Laufende Saison, 126 Spiele: bundesliga-prognose.de 138 Punkte, xG-Elo 189. Ob die Seite alte Tipps nachträglich neu
-rechnet, ließ sich nicht prüfen; ein Vorteil daraus würde ihr Ergebnis nur zu gut aussehen lassen.
+Laufende Saison, 126 Spiele: bundesliga-prognose.de 138 Punkte, xG-Elo 189. Dass die Seite alte Tipps
+nachträglich ändert, ist unwahrscheinlich: ProfNet zählte 2021/22 während der Saison 221 Punkte (Regel 3/2/1,
+Pressemitteilung vom 04.08.2022), aus dem Archiv ergeben sich 213, oder 220, wenn ein Remis-Tipp bei einem anderen
+Remis als richtige Tordifferenz zählt.
