@@ -1,11 +1,13 @@
 """Runs the whole history in chronological order and stores every derived
 number (ratings, probabilities, history) in the database."""
 
+import hashlib
 import json
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from itertools import groupby
+from pathlib import Path
 
 from . import config, db, evaluate, model, promotions
 
@@ -159,6 +161,50 @@ def pairings(sim: Simulation, clubs, hist: model.Histogram) -> list[dict]:
     return out
 
 
+# settings that change no computed number
+_NO_INPUT = {"ODDS_API_KEY", "ODDS_HOURS_BEFORE", "HOST", "PORT", "USER_AGENT", "HTTP_TIMEOUT", "BACKUP_KEEP",
+             "OVERDUE_HOURS", "STALE_IMPORT_HOURS"}
+
+
+def fingerprint(conn) -> str:
+    """Hash of everything compute() depends on: the stored games, 2. Bundesliga tables
+    and season odds, the model settings, the curated files and the program itself. Not
+    in it: 'stand' odds readings (see kicktipp.refresh_market)."""
+    acc = hashlib.sha256()
+    for sql in ("SELECT id, season, kickoff, home, away, is_result, xg_home, xg_away, goals_home, goals_away "
+                "FROM matches ORDER BY id",
+                "SELECT key, name FROM teams ORDER BY key",
+                "SELECT season, position, team FROM second_division ORDER BY season, position",
+                "SELECT match_id, kind, source, p_home, p_draw, p_away, p_over FROM odds "
+                "WHERE kind <> 'stand' ORDER BY match_id, kind, source, taken_at"):
+        for row in conn.execute(sql):
+            acc.update(repr(tuple(row)).encode())
+        acc.update(b"|")
+    for name, value in sorted(vars(config).items()):
+        if name.isupper() and name not in _NO_INPUT and not name.startswith("USE_") and not isinstance(value, Path):
+            acc.update(f"{name}={value!r};".encode())
+    for path in [config.PROMOTIONS_FILE, config.PROMOTIONS_LOCAL_FILE, config.START_TABLES_FILE,
+                 *sorted(Path(__file__).parent.glob("*.py"))]:
+        acc.update(path.read_bytes() if path.exists() else b"-")
+        acc.update(b"|")
+    return acc.hexdigest()
+
+
+def compute_if_changed(conn, log=print) -> bool:
+    """compute(), unless nothing it depends on changed since the last one; then only the
+    market tips follow the new odds readings. Returns whether it computed."""
+    from . import kicktipp
+    models = (db.get_meta(conn, "kicktipp") or {}).get("models") or {}
+    if "error" in models or db.get_meta(conn, "inputs") != fingerprint(conn):
+        compute(conn, log)
+        return True
+    n = kicktipp.refresh_market(conn)
+    log(f"Keine neuen Spieldaten – Ratings bleiben (Markt-Tipps: {n} Spiele)")
+    for msg in db.get_meta(conn, "warnings", []) or []:
+        log("WARNUNG: " + msg)
+    return False
+
+
 def compute(conn, log=print) -> dict:
     games = load_games(conn)
     if not games:
@@ -272,3 +318,4 @@ def _store(conn, sim: Simulation, seasons, members, transitions, hist, warnings,
         db.set_meta(conn, "forecast", forecast)
         from . import kicktipp      # tips for /kicktipp from the xG-result probabilities just written
         db.set_meta(conn, "kicktipp", kicktipp.compute(conn, hist))
+        db.set_meta(conn, "inputs", fingerprint(conn))

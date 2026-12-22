@@ -1,7 +1,7 @@
 """HTML pages. Plain string building, no template engine (stdlib only)."""
 
 import hashlib
-from datetime import date
+from datetime import date, datetime, timezone
 from html import escape as h
 from pathlib import Path
 
@@ -83,6 +83,16 @@ def date_de(iso: str, weekday: bool = True) -> str:
     d = date.fromisoformat(iso[:10])
     s = d.strftime("%d.%m.%Y")
     return f"{WEEKDAYS[d.weekday()]} {s}" if weekday else s
+
+
+def local_time(utc: str) -> str:
+    """'2026-12-22 08:29:49' (UTC) -> '22.12.2026 09:29' in German time."""
+    dt = datetime.strptime(utc[:16], "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+    try:
+        from zoneinfo import ZoneInfo
+        return dt.astimezone(ZoneInfo("Europe/Berlin")).strftime("%d.%m.%Y %H:%M")
+    except Exception:                       # no time zone data installed
+        return dt.strftime("%d.%m.%Y %H:%M") + " UTC"
 
 
 def season_label(s: int) -> str:
@@ -188,7 +198,7 @@ def page(title: str, body: str, active: str, meta: dict) -> str:
 </head><body>
 <header class="top"><a class="brand" href="/">xG<b>·</b>Elo <small>Bundesliga</small></a><nav>{nav}</nav></header>
 <main>{warn}{body}</main>
-<footer>Berechnet {h(computed or "noch nie")} UTC · {src} · Methodik nach
+<footer>Berechnet {h(local_time(computed) if computed else "noch nie")} · {src} · Methodik nach
 <a href="http://clubelo.com/System">ClubElo</a>, angewendet auf gerundete xG-Werte · v{__version__}</footer>
 <script>{INLINE_JS}</script>
 </body></html>"""
@@ -635,9 +645,10 @@ def fixtures_page(conn, meta: dict) -> str:
 
 
 KICKTIPP_STRATEGIES = {
-    "expected": "Meiste erwartete Punkte (die Empfehlung)",
-    "without_draws": "Meiste erwartete Punkte, ohne Remis",
+    "without_draws": "Bester Siegtipp (die Empfehlung)",
     "favourite": "Favorit 2:1",
+    "real": "Meiste erwartete Punkte nach echten Toren",
+    "expected": "Meiste erwartete Punkte nach xG, mit Remis-Tipps",
     "likely": "Wahrscheinlichstes xG-Ergebnis",
     "home": "Immer 2:1 für die Heimmannschaft",
 }
@@ -660,8 +671,9 @@ STRATEGY_LABELS = {"expected": "meiste erw. Punkte", "without_draws": "ohne Remi
 def _market_cell(m: dict | None) -> str:
     if not m:
         return '<span class="muted">–</span>'
-    when = date_de(m["taken_at"][:10], False)[:6] + " " + m["taken_at"][11:16]
-    return (f'<b>{_score(m["tip"])}</b><br><small class="muted" title="Quelle {h(m["source"])}, Stand {h(m["taken_at"])} UTC">'
+    stand = local_time(m["taken_at"])
+    when = stand[:6] + " " + stand[11:]
+    return (f'<b>{_score(m["tip"])}</b><br><small class="muted" title="Quelle {h(m["source"])}, Stand {h(stand)}">'
             f'{dec(m["ev"], 2)} · {when}</small>')
 
 
@@ -706,7 +718,7 @@ Remis zu tippen. Die Mischung nimmt {round(models["blend"] * 100)} % xG-Elo zu d
 
 
 def kicktipp_page(conn, meta: dict) -> str:
-    """What to tip: the favourite's 2:1 with its expected points, the alternatives,
+    """What to tip: the best win tip with its expected points, the alternatives,
     and how every strategy would have done (walk-forward backtest)."""
     data = db.get_meta(conn, "kicktipp") or {}
     advice = data.get("advice") or {}
@@ -727,10 +739,6 @@ def kicktipp_page(conn, meta: dict) -> str:
             fav = a.get("favourite") or a["tip"]
             note = (f'<br><small class="muted">Favorit {_score(fav)}: {dec(a["favourite_ev"], 2)}</small>'
                     if fav != a["tip"] else "")
-            if a.get("win_tip"):
-                w = a["win_tip"]
-                note += (f'<br><small class="muted" title="Remis-Tipps brachten in der Rückrechnung weniger Punkte">'
-                         f'bester Siegtipp: {w[0]}:{w[1]} ({dec(w[2], 2)})</small>')
             trs.append(
                 f'<tr><td class="when"><a href="/spiel/{h(m["id"])}">{date_de(m["kickoff"])}</a></td>'
                 f'<td>{team_link(m["home"], m["home_name"])} – {team_link(m["away"], m["away_name"])}</td>'
@@ -742,11 +750,10 @@ def kicktipp_page(conn, meta: dict) -> str:
         title = f"{md}. Spieltag" if md else "Offene Spiele"
         parts.append(f'<h2>{title}</h2><div class="scroll"><table class="plain kicktipp"><thead><tr>'
                      '<th>Datum</th><th>Spiel</th><th class="n">Tipp</th>'
-                     '<th class="n" title="Erwartete Kicktipp-Punkte für diesen Tipp, gerechnet auf xG-Ergebnisse '
-                     '(mit echten Toren kommt weniger heraus, siehe unten)">erw. Pkt (xG)</th>'
+                     '<th class="n" title="Punkte, die dieser Tipp im Schnitt bringt, gerechnet auf echte Ergebnisse">erw. Pkt</th>'
                      '<th class="n" title="Wahrscheinlichkeit, dass die Tendenz des Tipps stimmt (mindestens die Tendenz-Punkte)">'
-                     'Tendenz</th><th class="n" title="Wahrscheinlichkeit für ein Remis">Remis</th>'
-                     '<th class="n" title="Tipp mit den meisten erwarteten Punkten nach den Wettquoten (Stand etwa '
+                     'Tendenz</th><th class="n" title="Wahrscheinlichkeit, dass das Spiel wirklich remis endet">Remis</th>'
+                     '<th class="n" title="Siegtipp mit den meisten erwarteten Punkten nach den Wettquoten (Stand etwa '
                      f'{config.ODDS_HOURS_BEFORE:.0f} Stunden vor Anpfiff, sonst der letzte)">Markt</th>'
                      '<th>andere Tipps (erw. Pkt)</th></tr></thead><tbody>' + "".join(trs) + "</tbody></table></div>")
     if not parts:
@@ -755,6 +762,7 @@ def kicktipp_page(conn, meta: dict) -> str:
     bt = data.get("backtest")
     evidence = ""
     if bt:
+        strategies = {k: v for k, v in KICKTIPP_STRATEGIES.items() if k in bt["overall"]}
         rows = []
         for key in sorted(bt["overall"], key=lambda k: -bt["overall"][k]):
             vs = (bt.get("vs_recommended") or {}).get(key)
@@ -763,36 +771,31 @@ def kicktipp_page(conn, meta: dict) -> str:
                         f'<td class="n">{num(bt["overall"][key] * 306)}</td><td class="n">{vs_txt}</td></tr>')
         seasons = "".join(
             f'<tr><td>{season_label(x["season"])}</td><td class="n">{x["games"]}</td>'
-            + "".join(f'<td class="n">{dec(x[k], 2)}</td>' for k in KICKTIPP_STRATEGIES) + "</tr>"
+            + "".join(f'<td class="n">{dec(x[k], 2)}</td>' for k in strategies) + "</tr>"
             for x in bt["seasons"])
-        promised = ""
-        if bt.get("promised"):
-            share = bt["overall"]["expected"] / bt["promised"]
-            promised = (f'<p class="legend"><b>Erwartete Punkte richtig lesen:</b> Auf die xG-Ergebnisse gerechnet versprach der '
-                        f'empfohlene Tipp im Schnitt {dec(bt["promised"], 2)} Punkte, mit den echten Toren kamen '
-                        f'{dec(bt["overall"]["expected"], 2)} heraus – rund {round(share * 100)} %. Gerundete xG sind '
-                        f'berechenbarer als echte Tore (Glück, Pfosten, Torwart fallen heraus). Für den Vergleich der Tipps '
-                        f'untereinander taugen die Zahlen, als Punkteprognose sind sie zu hoch.</p>')
+        promised, rec = "", bt.get("recommended")
+        if bt.get("promised") and rec:
+            promised = (f'<p class="legend"><b>Stimmen die erwarteten Punkte?</b> Für den empfohlenen Tipp waren im Schnitt '
+                        f'{dec(bt["promised"], 2)} Punkte je Spiel vorhergesagt, gekommen sind {dec(bt["overall"][rec], 2)}.</p>')
         evidence = f"""<section class="card"><h2>Was hätte es gebracht?</h2>
-<p class="legend">{bt["games"]} Spiele ab {season_label(config.DISPLAY_FROM_SEASON)}, jedes getippt mit den
-xG-Ergebnis-Wahrscheinlichkeiten eines Histogramms, das nur die Saisons davor kannte, und gewertet mit den echten Toren.
+<p class="legend">{bt["games"]} Spiele ab {season_label(config.DISPLAY_FROM_SEASON)}, jedes getippt mit
+Histogrammen, die nur die Saisons davor kannten, und gewertet mit den echten Toren.
 Punkte nach der Regel {rule[0]}/{rule[1]}/{rule[2]}.</p>
 <div class="scroll"><table class="plain"><thead><tr><th>Strategie</th><th class="n">Pkt/Spiel</th>
 <th class="n">je Saison</th><th class="n" title="Unterschied zur Empfehlung je Spiel, mit 95-%-Intervall">gegen Empfehlung</th>
 </tr></thead><tbody>{"".join(rows)}</tbody></table></div>
 {promised}
 <details class="table-view"><summary>Je Saison</summary><div class="scroll"><table class="plain"><thead><tr><th>Saison</th>
-<th class="n">Spiele</th>{"".join(f'<th class="n">{h(v.split(" (")[0])}</th>' for v in KICKTIPP_STRATEGIES.values())}</tr>
+<th class="n">Spiele</th>{"".join(f'<th class="n">{h(v.split(" (")[0])}</th>' for v in strategies.values())}</tr>
 </thead><tbody>{seasons}</tbody></table></div></details></section>"""
 
     body = f"""<section class="head"><h1>Kicktipp</h1>
 <p class="sub">Was tippen? Punkte nach der Kicktipp-Standardregel: exaktes Ergebnis {rule[0]}, richtige Tordifferenz
 {rule[1]} (nicht bei Remis), richtige Tendenz {rule[2]}. <a href="/api/kicktipp.csv">CSV</a></p></section>
-<p class="note"><b>Kurz:</b> Der Tipp ist das Ergebnis mit den meisten erwarteten Kicktipp-Punkten nach den
-xG-Ergebnis-Wahrscheinlichkeiten von xG-Elo, Remis eingeschlossen. Meist ist das 2:1 bzw. 1:2: Alle Siegtipps teilen sich
-die Tendenz-Punkte, ein Tor Vorsprung ist der häufigste Sieg und 2:1 dabei das häufigste Ergebnis; bei ausgeglichenen
-Spielen 1:1, bei klaren Favoriten 3:1. Ist der Tipp ein Remis, steht der beste Siegtipp darunter – gerundete xG enden
-viel öfter 1:1 als echte Spiele, und in der Rückrechnung unten brachten Siegtipps statt Remis mehr Punkte.</p>
+<p class="note"><b>Kurz:</b> Der Tipp ist der Siegtipp mit den meisten erwarteten Kicktipp-Punkten nach den
+xG-Ergebnis-Wahrscheinlichkeiten von xG-Elo. Meist ist das 2:1 bzw. 1:2: Alle Siegtipps teilen sich die Tendenz-Punkte, ein
+Tor Vorsprung ist der häufigste Sieg und 2:1 dabei das häufigste Ergebnis; bei klaren Favoriten 3:1. Remis werden nicht
+getippt, sie haben in der Rückrechnung unten Punkte gekostet. Die Zahlen neben dem Tipp gelten für echte Ergebnisse.</p>
 {"".join(parts)}
 {evidence}
 {_models_section(data.get("models"))}
@@ -805,13 +808,15 @@ Anbieter, dazu je Saison Vorab- und Schlussquoten für die Rückrechnung) und, m
 ohne Buchmacher-Marge in Wahrscheinlichkeiten umgerechnet; die Wahrscheinlichkeit jedes Ergebnisses folgt aus 1-X-2 und
 über/unter 2,5 Tore (Poisson-Torzahl, auf die 1-X-2-Werte des Markts skaliert).</p></section>
 <section class="card"><h2>Wie es gerechnet wird</h2>
-<p>Grundlage sind die eigenen <b>xG-Ergebnis-Wahrscheinlichkeiten</b> von xG-Elo – dieselben wie im 5×5-Raster jedes
+<p><b>Der Tipp</b> kommt aus den eigenen xG-Ergebnis-Wahrscheinlichkeiten von xG-Elo – dieselben wie im 5×5-Raster jedes
 Spiels, nur vollständig bis 6:6: das Histogramm der gerundeten xG-Ergebnisse über der Elo-Differenz, verschoben um den Tilt
-beider Vereine. Für jeden möglichen Tipp ergeben sich daraus die erwarteten Kicktipp-Punkte, als wäre das xG-Ergebnis das
-echte, und getippt wird das Ergebnis mit den meisten erwarteten Punkten. Die erwarteten Punkte eines Siegtipps sind
-2 × P(Sieg) + P(gleiche Tordifferenz) + P(genau dieses Ergebnis), die eines Remis-Tipps 2 × P(Remis) + 2 × P(genau dieses
-Ergebnis) (bei der Regel 4/3/2); deshalb entscheidet vor allem die Tendenz. Gerundete xG enden 1:1 in 16,6 % der Spiele,
-echte nur in 11,5 % – deshalb haben Remis-Tipps in der Rückrechnung oben Punkte gekostet.</p></section>"""
+beider Vereine. Die erwarteten Punkte eines Siegtipps sind 2 × P(Sieg) + P(gleiche Tordifferenz) + P(genau dieses Ergebnis)
+(bei der Regel 4/3/2); getippt wird der Siegtipp mit den meisten. Remis bleiben außen vor, weil gerundete xG viel öfter
+unentschieden enden als echte Spiele.</p>
+<p><b>Die Zahlen neben dem Tipp</b> (erwartete Punkte, Tendenz, Remis, andere Tipps) kommen aus einem zweiten Histogramm mit
+den echten Ergebnissen derselben Spiele. Deshalb weichen sie von den xG-Wahrscheinlichkeiten auf den anderen Seiten ab, und
+ein anderer Tipp kann um wenige Hundertstel vorn liegen. In der Rückrechnung brachte es keinen Vorteil, danach zu
+tippen.</p></section>"""
     return page("Kicktipp", body, "/kicktipp", meta)
 
 

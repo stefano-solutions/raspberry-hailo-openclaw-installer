@@ -162,7 +162,7 @@ def _update(conn, args) -> int:
         odds.update(conn, now)
     except Exception as exc:         # odds are an extra: the update still counts
         print(f"Quoten: {exc}", file=sys.stderr)
-    engine.compute(conn)
+    engine.compute_if_changed(conn)
     if failed:
         from . import manual
         rest = [s for s in failed if not (s == now and schedule)]

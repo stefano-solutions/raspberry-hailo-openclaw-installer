@@ -226,5 +226,39 @@ class AutomaticPromotionTest(unittest.TestCase):
         conn.close()
 
 
+class SkipUnchangedTest(unittest.TestCase):
+    def test_computes_only_when_an_input_changed(self):
+        from xgelo import config, kicktipp
+        with tempfile.TemporaryDirectory() as tmp:
+            conn = synthetic.build_db(os.path.join(tmp, "s.sqlite"), last_season=2015, unplayed_last=20)
+            quiet = lambda *_: None
+            stand = lambda: db.get_meta(conn, "computed_at")
+            with db.transaction(conn):
+                db.set_meta(conn, "computed_at", "before")
+            self.assertFalse(engine.compute_if_changed(conn, quiet))
+            self.assertEqual(stand(), "before")
+
+            # a new odds reading alone: only the market tip follows
+            mid, kickoff = conn.execute("SELECT id, kickoff FROM matches WHERE is_result = 0 LIMIT 1").fetchone()
+            with db.transaction(conn):
+                conn.execute("INSERT INTO odds VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                             (mid, "stand", "test", "2000-01-01 00:00:00", .2, .2, .6, .5, .05, 1, "{}"))
+            self.assertFalse(engine.compute_if_changed(conn, quiet))
+            self.assertEqual(stand(), "before")
+            tip = db.get_meta(conn, "kicktipp")["advice"][mid]["market"]["tip"]
+            self.assertLess(tip[0], tip[1])
+
+            # a corrected xG, then a changed setting: everything is computed again
+            with db.transaction(conn):
+                conn.execute("UPDATE matches SET xg_home = xg_home + 1 WHERE id = "
+                             "(SELECT id FROM matches WHERE is_result = 1 LIMIT 1)")
+            self.assertTrue(engine.compute_if_changed(conn, quiet))
+            self.assertNotEqual(stand(), "before")
+            self.assertFalse(engine.compute_if_changed(conn, quiet))
+            with mock.patch.object(config, "KICKTIPP_POINTS", (5, 3, 1)):
+                self.assertTrue(engine.compute_if_changed(conn, quiet))
+            conn.close()
+
+
 if __name__ == "__main__":
     unittest.main()

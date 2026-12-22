@@ -63,24 +63,35 @@ class AdviceTest(unittest.TestCase):
     def test_every_open_game_has_advice(self):
         open_games = self.conn.execute("SELECT COUNT(*) FROM matches WHERE is_result = 0 AND goals_home IS NULL").fetchone()[0]
         self.assertEqual(len(self.data["advice"]), open_games)
-        self.assertEqual(self.data["basis"], "xg")
+        self.assertEqual(self.data["basis"], "goals")
         for a in self.data["advice"].values():
             self.assertEqual(a["favourite"], [2, 1] if a["p_home"] >= a["p_away"] else [1, 2])
             self.assertAlmostEqual(a["p_home"] + a["p_draw"] + a["p_away"], 1.0, places=6)
-            self.assertGreaterEqual(a["ev"], a["favourite_ev"] - 1e-12)          # the most expected points
-            self.assertTrue(all(a["ev"] >= ev - 1e-12 for _h, _g, ev in a["alternatives"]))
-            if a["tip"][0] == a["tip"][1]:                                        # a draw: best win tip shown
-                self.assertNotEqual(a["win_tip"][0], a["win_tip"][1])
-                self.assertLessEqual(a["win_tip"][2], a["ev"] + 1e-12)
-            else:
-                self.assertIsNone(a["win_tip"])
+            self.assertNotEqual(a["tip"][0], a["tip"][1])                         # never a draw
+            self.assertEqual(a["p_tendency"], a["p_home"] if a["tip"][0] > a["tip"][1] else a["p_away"])
 
-    def test_probabilities_are_the_sites_xg_results(self):
-        # the same distribution as the 1X2 and the 5x5 grid stored for the game
+    def test_tip_from_xg_numbers_from_real_scores(self):
+        level = [1.0 if c == (1, 1) else 0.0 for c in model.CELLS]
+        away = [0.6 if c == (0, 1) else 0.4 if c == (2, 0) else 0.0 for c in model.CELLS]
+        P = [0.6 * x + 0.4 * y for x, y in zip(level, away)]                      # a draw scores the most in P ...
+        self.assertEqual(max(kicktipp.expected_points(P), key=kicktipp.expected_points(P).get), (1, 1))
+        real = [0.5 if c == (0, 1) else 0.5 if c == (3, 3) else 0.0 for c in model.CELLS]
+        a = kicktipp.advise(P, real)
+        self.assertEqual(a["tip"], [0, 1])                                        # ... the best win is tipped
+        self.assertAlmostEqual(a["ev"], 0.5 * 4)
+        self.assertAlmostEqual(a["p_draw"], 0.5)
+
+    def test_shown_probabilities_follow_the_real_scores(self):
+        rows = self.conn.execute(
+            "SELECT c.dr, m.goals_home, m.goals_away FROM matches m JOIN match_calc c ON c.match_id = m.id "
+            "WHERE m.is_result = 1 AND m.goals_home IS NOT NULL ORDER BY m.kickoff, m.id").fetchall()
+        hist = model.Histogram.build([tuple(r) for r in rows])
         for mid, a in list(self.data["advice"].items())[:10]:
-            row = self.conn.execute("SELECT p_home, p_draw, p_away FROM match_calc WHERE match_id = ?", (mid,)).fetchone()
-            for got, want in zip((a["p_home"], a["p_draw"], a["p_away"]), row):
-                self.assertAlmostEqual(got, want, places=9)
+            dr, th, ta = self.conn.execute(
+                "SELECT dr, tilt_home, tilt_away FROM match_calc WHERE match_id = ?", (mid,)).fetchone()
+            want = kicktipp._outcomes(kicktipp.distribution(hist, dr, th, ta))
+            for got, w in zip((a["p_home"], a["p_draw"], a["p_away"]), want):
+                self.assertAlmostEqual(got, w, places=9)
 
     def test_backtest_only_looks_back(self):
         self.assertIsNone(self.data["backtest"])          # synthetic seasons end before 2019/20
@@ -94,17 +105,22 @@ class AdviceTest(unittest.TestCase):
                                   side_effect=lambda samples: seen.append(len(samples)) or real_build(samples)):
             bt = kicktipp.backtest(rows)
         per_season = {s: sum(1 for r in rows if r[0] == s) for s in (2014, 2015)}
-        self.assertEqual(seen, [per_season[2014], per_season[2014] + per_season[2015]])   # only earlier games
+        first, second = per_season[2014], per_season[2014] + per_season[2015]
+        self.assertEqual(seen, [first, first, second, second])      # xG and real scores, only earlier games
         self.assertEqual([s["season"] for s in bt["seasons"]], [2015, 2016])
         self.assertEqual(bt["games"], sum(s["games"] for s in bt["seasons"]))
-        self.assertEqual(set(bt["overall"]), {"favourite", "expected", "without_draws", "likely", "home"})
-        self.assertNotIn("expected", bt["vs_recommended"])
+        self.assertEqual(set(bt["overall"]), {"favourite", "expected", "without_draws", "real", "likely", "home"})
+        self.assertNotIn(bt["recommended"], bt["vs_recommended"])
 
     def test_page(self):
         html = render.kicktipp_page(self.conn, {})
         self.assertIn("<h1>Kicktipp</h1>", html)
         self.assertIn('<b class="tip">', html)
         self.assertIn('href="/kicktipp"', html)
+
+    def test_reading_time_in_german_time(self):
+        self.assertEqual(render.local_time("2026-12-22 23:29:49"), "23.12.2026 00:29")
+        self.assertEqual(render.local_time("2026-07-01 08:00:00"), "01.07.2026 10:00")
 
 
 if __name__ == "__main__":

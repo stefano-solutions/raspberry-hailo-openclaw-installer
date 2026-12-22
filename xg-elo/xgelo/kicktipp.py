@@ -1,20 +1,17 @@
-"""What to tip in Kicktipp, from xG-Elo's own xG-result probabilities.
+"""What to tip in Kicktipp, from xG-Elo's own probabilities.
 
-The probabilities are the site's: the histogram of rounded xG results over the
-pre-match Elo difference dr, tilted to both clubs' tilt (model.predict, the full
-7x7 distribution behind the 5x5 grids). Every tip's expected Kicktipp points are
-computed against it as if the xG result were the real one.
+Two histograms over the pre-match Elo difference dr, both tilted to the clubs' tilt:
+
+* xG results (the site's, model.predict, the full 7x7 distribution behind the 5x5
+  grids). The tip is the win tip with the most expected Kicktipp points in it. Draws
+  are never tipped (the owner's choice since 2026-12-22): rounded xG end level far more
+  often than real games, and leaving the draws out scored 21 +- 12 points a season more
+  since 2016/17 (research/ERGEBNISSE.md; shown on /kicktipp).
+* real scores of the same games. The probabilities and expected points shown next to
+  the tip come from it, so they are what the tip really brings on average.
 
 Points: Kicktipp's default rule, exact result 4, right goal difference 3 (not for
 draws), right tendency 2 (configurable: XGELO_KICKTIPP="4,3,2").
-
-The tip is the score with the most expected points in that distribution, draws
-included (the owner's choice): 2:1 or 1:2 most of the time (all win tips share
-2 x P(win); a one-goal margin is the most common one, and 2:1 its most common score),
-1:1 in balanced games, 3:1 for clear favourites. Where the tip is a draw, the best win
-tip is shown next to it: rounded xG end 1:1 far more often than real games (16.6 %
-against 11.5 % since 2019/20), and in the walk-forward backtest (shown on /kicktipp)
-leaving the draws out scored more points.
 """
 
 import math
@@ -25,6 +22,7 @@ from . import config, model
 TIPS = [(h, a) for h in range(5) for a in range(5)]
 WIN_TIPS = [t for t in TIPS if t[0] != t[1]]
 BACKTEST_FROM = config.DISPLAY_FROM_SEASON
+RECOMMENDED = "without_draws"           # the strategy the page follows
 
 
 def rule() -> tuple[int, int, int]:
@@ -60,45 +58,47 @@ def _outcomes(P: list[float]) -> tuple[float, float, float]:
     return p_home, p_draw, max(0.0, 1.0 - p_home - p_draw)
 
 
-def advise(P: list[float]) -> dict:
-    ev = expected_points(P)
-    p_home, p_draw, p_away = _outcomes(P)
-    tip = max(ev, key=ev.get)
-    win = max(WIN_TIPS, key=ev.get)          # shown next to a draw tip
+def advise(P: list[float], real: list[float] | None = None) -> dict:
+    """The win tip with the most expected points in P; everything shown with it comes
+    from `real`, the probabilities of real scores (P itself where it already is one)."""
+    choose = expected_points(P)
+    ev = expected_points(real) if real else choose
+    p_home, p_draw, p_away = _outcomes(real or P)
+    tip = max(WIN_TIPS, key=choose.get)
     fav = favourite_tip(p_home, p_away)
     others = sorted((t for t in ev if t != tip), key=lambda t: -ev[t])[:4]
-    p_tendency = p_home if tip[0] > tip[1] else p_away if tip[0] < tip[1] else p_draw
-    return {"tip": list(tip), "ev": ev[tip], "p_tendency": p_tendency,
+    return {"tip": list(tip), "ev": ev[tip], "p_tendency": p_home if tip[0] > tip[1] else p_away,
             "p_home": p_home, "p_draw": p_draw, "p_away": p_away,
             "favourite": list(fav), "favourite_ev": ev[fav],
-            "win_tip": [win[0], win[1], ev[win]] if tip[0] == tip[1] else None,
             "alternatives": [[t[0], t[1], ev[t]] for t in others]}
 
 
 def backtest(rows: list[tuple]) -> dict | None:
-    """Walk-forward: every season from BACKTEST_FROM is tipped with an xG-result
-    histogram of the seasons before it only (and the clubs' tilt before the game).
+    """Walk-forward: every season from BACKTEST_FROM is tipped with histograms (xG
+    results, real scores) of the seasons before it only (and the clubs' tilt before the game).
     rows: (season, dr, tilt_home, tilt_away, xr_home, xr_away, goals_home, goals_away)
     of rated games in time order. Tips are scored against the real goals."""
     seasons = sorted({r[0] for r in rows if r[0] >= BACKTEST_FROM})
-    names = ("expected", "without_draws", "favourite", "likely", "home")
+    names = ("without_draws", "favourite", "real", "expected", "likely", "home")
     total, per = defaultdict(float), defaultdict(lambda: defaultdict(float))
     games, diffs = defaultdict(int), defaultdict(list)
-    promised = 0.0                     # expected points of the recommended tip, on xG results
+    promised = 0.0                     # expected points of the recommended tip, on real scores
     for season in seasons:
-        past = [(r[1], r[4], r[5]) for r in rows if r[0] < season]
+        past = [r for r in rows if r[0] < season]
         if len(past) < 300:
             continue
-        hist = model.Histogram.build(past)
+        hist = model.Histogram.build([(r[1], r[4], r[5]) for r in past])
+        hist_real = model.Histogram.build([(r[1], r[6], r[7]) for r in past])
         for s, dr, th, ta, _xh, _xa, gh, ga in (r for r in rows if r[0] == season):
             P = distribution(hist, dr, th, ta)
             ev = expected_points(P)
+            ev_real = expected_points(distribution(hist_real, dr, th, ta))
             p_home, _p_draw, p_away = _outcomes(P)
             tips = {"favourite": favourite_tip(p_home, p_away), "expected": max(ev, key=ev.get),
-                    "without_draws": max(WIN_TIPS, key=ev.get),
+                    "without_draws": max(WIN_TIPS, key=ev.get), "real": max(ev_real, key=ev_real.get),
                     "likely": model.CELLS[max(range(len(P)), key=P.__getitem__)], "home": (2, 1)}
-            base = points(tips["expected"], (gh, ga))
-            promised += ev[tips["expected"]]
+            base = points(tips[RECOMMENDED], (gh, ga))
+            promised += ev_real[tips[RECOMMENDED]]
             for n in names:
                 p = points(tips[n], (gh, ga))
                 total[n] += p
@@ -115,8 +115,8 @@ def backtest(rows: list[tuple]) -> dict | None:
         return [m, 1.96 * sd / math.sqrt(len(d))]
     return {"games": n_all, "rule": list(rule()),
             "overall": {n: total[n] / n_all for n in names},
-            "promised": promised / n_all,
-            "vs_recommended": {n: ci(diffs[n]) for n in names if n != "expected"},
+            "promised": promised / n_all, "recommended": RECOMMENDED,
+            "vs_recommended": {n: ci(diffs[n]) for n in names if n != RECOMMENDED},
             "seasons": [{"season": s, "games": games[s], **{n: per[n][s] / games[s] for n in names}}
                         for s in sorted(games)]}
 
@@ -260,24 +260,44 @@ def compare_models(conn, rows_xg: list[tuple]) -> dict | None:
                                           for s in STRATEGIES}} for n in names}}
 
 
+def refresh_market(conn) -> int:
+    """Market tips from the odds readings stored since the last computation; nothing
+    else on /kicktipp depends on them. Returns the number of games with a market tip."""
+    from . import db
+    data = db.get_meta(conn, "kicktipp")
+    if not data:
+        return 0
+    n = 0
+    for mid, a in data["advice"].items():
+        market = market_advice(conn, mid)
+        a.pop("market", None)
+        if market:
+            a["market"] = market
+            n += 1
+    with db.transaction(conn):
+        db.set_meta(conn, "kicktipp", data)
+    return n
+
+
 def compute(conn, hist: model.Histogram) -> dict:
     """Advice for every open game (with the histogram of the ratings just computed),
     the backtest and the comparison of the models; stored by engine.compute."""
-    advice = {}
-    for mid, dr, th, ta in conn.execute(
-            "SELECT m.id, c.dr, c.tilt_home, c.tilt_away FROM matches m JOIN match_calc c ON c.match_id = m.id "
-            "WHERE m.is_result = 0 AND m.goals_home IS NULL AND c.dr IS NOT NULL"):
-        advice[mid] = advise(distribution(hist, dr, th, ta))
-        market = market_advice(conn, mid)
-        if market:
-            advice[mid]["market"] = market
     full = [tuple(r) for r in conn.execute(
         "SELECT m.id, m.season, c.dr, c.tilt_home, c.tilt_away, c.xr_home, c.xr_away, m.goals_home, m.goals_away "
         "FROM matches m JOIN match_calc c ON c.match_id = m.id WHERE m.is_result = 1 AND m.goals_home IS NOT NULL "
         "AND m.goals_away IS NOT NULL AND c.dr IS NOT NULL ORDER BY m.kickoff, m.id")]
+    hist_real = model.Histogram.build([(r[2], r[7], r[8]) for r in full])
+    advice = {}
+    for mid, dr, th, ta in conn.execute(
+            "SELECT m.id, c.dr, c.tilt_home, c.tilt_away FROM matches m JOIN match_calc c ON c.match_id = m.id "
+            "WHERE m.is_result = 0 AND m.goals_home IS NULL AND c.dr IS NOT NULL"):
+        advice[mid] = advise(distribution(hist, dr, th, ta), distribution(hist_real, dr, th, ta))
+        market = market_advice(conn, mid)
+        if market:
+            advice[mid]["market"] = market
     rows = [r[1:] for r in full]
     try:
         models = compare_models(conn, full)
     except Exception as exc:   # the comparison is an extra: the advice still counts, the error shows
         models = {"error": f"{type(exc).__name__}: {exc}"}
-    return {"advice": advice, "backtest": backtest(rows), "models": models, "rule": list(rule()), "basis": "xg"}
+    return {"advice": advice, "backtest": backtest(rows), "models": models, "rule": list(rule()), "basis": "goals"}
