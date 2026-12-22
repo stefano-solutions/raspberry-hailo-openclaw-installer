@@ -106,6 +106,33 @@ class OddsTest(unittest.TestCase):
         self.assertIn("apiKey=***", lines[-1])
         self.assertNotIn("secret123", "".join(lines))
 
+    def test_one_reading_before_every_kickoff(self):
+        import json
+        event = {"home_team": "VfB Stuttgart", "away_team": "FC Augsburg", "bookmakers": [{"markets": [
+            {"key": "h2h", "outcomes": [{"name": "VfB Stuttgart", "price": 1.7}, {"name": "Draw", "price": 4.0},
+                                        {"name": "FC Augsburg", "price": 4.8}]}]}]}
+        client = FakeClient({f"{odds.ODDS_API}?apiKey=k&regions=eu&markets=h2h,totals&oddsFormat=decimal": json.dumps([event]).encode()})
+        client.headers = {"x-requests-remaining": "480"}
+
+        def call(hour, minute):
+            return odds.before_kickoff(self.conn, 2026, lambda *a: None, client, datetime(2027, 1, 9, hour, minute, tzinfo=timezone.utc))
+        with mock.patch.object(config, "ODDS_API_KEY", "k"), mock.patch.object(config, "USE_ODDS", True):
+            self.assertFalse(call(13, 25))                  # kickoff 14:30, still 65 minutes
+            self.assertTrue(call(13, 30))
+            self.assertFalse(call(13, 35))                  # once is enough
+            self.assertFalse(call(14, 35))                  # kicked off
+            self.assertEqual(len(client.asked), 1)
+            self.assertEqual(odds.reading(self.conn, "oldb:9", 0)["taken_at"], "2027-01-09 13:30:00")
+            with db.transaction(self.conn):
+                db.set_meta(self.conn, "odds_read_for", "")
+                db.set_meta(self.conn, "odds_credits", {"left": 49, "at": "2027-01-09 06:20:00"})
+            self.assertFalse(call(13, 40))                  # credits nearly used up
+            with db.transaction(self.conn):
+                db.set_meta(self.conn, "odds_credits", {"left": 3, "at": "2026-12-31 22:40:00"})
+            self.assertTrue(call(13, 45))                   # a new month, new credits
+            odds.snapshot_odds_api(self.conn, 2026, "k", client, lambda *a: None, datetime(2027, 1, 9, 15, 0, tzinfo=timezone.utc))
+            self.assertEqual(odds.reading(self.conn, "oldb:9")["taken_at"], "2027-01-09 13:45:00")   # no live odds
+
     def test_switched_off(self):
         with mock.patch.object(config, "USE_ODDS", False):
             odds.update(self.conn, 2026, log=lambda *a: None, client=FakeClient({}))     # asks nothing

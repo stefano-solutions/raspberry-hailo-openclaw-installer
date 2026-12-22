@@ -119,6 +119,23 @@ class AdviceTest(unittest.TestCase):
         self.assertIn('<b class="tip">', html)
         self.assertIn('href="/kicktipp"', html)
 
+    def test_tip_to_enter(self):
+        a = {"tip": [2, 1], "market": {"tip": [1, 2], "taken_at": "2027-01-09 13:30:00"}}
+        self.assertEqual(kicktipp.final_tip(a, "2027-01-09 14:30:00"), ([1, 2], "market"))
+        self.assertEqual(kicktipp.final_tip(a, "2027-01-10 14:30:00"), ([2, 1], "xg"))       # odds from the day before
+        self.assertEqual(kicktipp.final_tip({"tip": [2, 1]}, "2027-01-09 14:30:00"), ([2, 1], "xg"))
+
+    def test_tips_to_copy(self):
+        g = lambda i, k, h, a: {"id": i, "kickoff": k, "home": h, "away": a}
+        games = [g(1, "2026-12-18 19:30:00", "bayern-muenchen", "werder-bremen"),
+                 g(2, "2026-12-19 14:30:00", "bayer-leverkusen", "eintracht-frankfurt"),
+                 g(3, "2026-12-19 17:30:00", "sv-elversberg", "hamburger-sv"),
+                 g(4, "2026-12-19 23:30:00", "union-berlin", "tsg-hoffenheim")]           # already the 20th in Germany
+        advice = {1: {"tip": [3, 1]}, 2: {"tip": [2, 1]}, 3: {"tip": [1, 2]}, 4: {"tip": [1, 2]}}
+        self.assertEqual(render.tips_text(games, advice), "2026-12-18\nBayern – Werder Bremen → 3:1\n2026-12-19\n"
+                         "Leverkusen – Frankfurt → 2:1\nElversberg – Hamburger SV → 1:2\n2026-12-20\nUnion Berlin – Hoffenheim → 1:2")
+        self.assertIn('data-copy="tips-text"', render.kicktipp_page(self.conn, {}))
+
     def test_market_tip_marks(self):
         self.assertEqual(render._market_class([2, 1], (2, 1)), "")
         self.assertEqual(render._market_class([2, 1], (1, 0)), "diff")

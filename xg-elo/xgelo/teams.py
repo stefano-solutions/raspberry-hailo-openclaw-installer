@@ -99,5 +99,23 @@ def resolve(name: str) -> tuple[str, str, str, bool]:
     return key, display, short, True
 
 
+# everyday names for the tips to copy, where the first alias is not it
+_EVERYDAY = {"bayern-muenchen": "Bayern", "borussia-dortmund": "Dortmund", "rb-leipzig": "RB Leipzig",
+             "bayer-leverkusen": "Leverkusen", "borussia-moenchengladbach": "Gladbach", "hertha-bsc": "Hertha BSC",
+             "schalke-04": "Schalke", "fc-koeln": "Köln", "mainz-05": "Mainz", "fortuna-duesseldorf": "Düsseldorf",
+             "arminia-bielefeld": "Bielefeld", "greuther-fuerth": "Fürth", "hamburger-sv": "Hamburger SV",
+             "fc-nuernberg": "Nürnberg", "karlsruher-sc": "Karlsruhe"}
+
+
+def everyday_name(key: str) -> str:
+    """'bayern-muenchen' -> 'Bayern'."""
+    return _EVERYDAY.get(key) or (CLUBS[key][2][0] if key in CLUBS else key)
+
+
+def spellings(keys) -> dict[str, str]:
+    """{normalized spelling: key} of the given clubs."""
+    return {alias: key for alias, key in _ALIASES.items() if key in set(keys)}
+
+
 def display_name(key: str) -> str:
     return CLUBS[key][0] if key in CLUBS else key

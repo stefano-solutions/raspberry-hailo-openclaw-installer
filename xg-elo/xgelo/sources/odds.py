@@ -11,7 +11,8 @@ Sources (both optional, XGELO_ODDS=0 switches all off):
   few times a day.
 * The Odds API (the-odds-api.com), with a free key in XGELO_ODDS_API_KEY: odds of the
   coming games days ahead, h2h and totals, region eu. One request costs 2 credits
-  (markets x regions); two updates a day use about 120 of the free monthly credits.
+  (markets x regions); two updates a day and one reading before every kickoff
+  (before_kickoff) use about 170 of the 500 free monthly credits.
 
 Every reading is kept: for a game the page can then take the one about three days
 before kickoff, or the latest. Probabilities: 1/odds of the three outcomes scaled to
@@ -146,11 +147,14 @@ def snapshot_odds_api(conn, season: int, key: str, client: Client | None = None,
     url = f"{ODDS_API}?apiKey={key}&regions=eu&markets=h2h,totals&oddsFormat=decimal"
     data = json.loads(client.get(url, headers={"Accept": "application/json"}, retries=2).decode("utf-8"))
     taken = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%d %H:%M:%S")
+    left = getattr(client, "headers", {}).get("x-requests-remaining")
     stored = 0
     with db.transaction(conn):
+        if left is not None:
+            db.set_meta(conn, "odds_credits", {"left": float(left), "at": taken})
         for ev in data if isinstance(data, list) else []:
             mid = _match_id(conn, season, ev.get("home_team", ""), ev.get("away_team", ""))
-            if mid is None:
+            if mid is None or _kickoff(conn, mid) <= taken:          # no live odds
                 continue
             h2h, ou = [], []
             for b in ev.get("bookmakers", []):
@@ -214,6 +218,33 @@ def update(conn, now_season: int, log=print, client: Client | None = None, now: 
         except (FetchError, ValueError) as exc:
             # the error text holds the request URL, and with it the key
             log(f"Quoten (The Odds API): nicht verfügbar ({str(exc).replace(config.ODDS_API_KEY, '***')})")
+
+
+def before_kickoff(conn, now_season: int, log=print, client: Client | None = None,
+                   now: datetime | None = None) -> bool:
+    """One reading of The Odds API ODDS_LEAD_MINUTES before every kickoff. Called every few
+    minutes; asks nothing unless a kickoff is that close and has had no reading yet."""
+    if not (config.USE_ODDS and config.ODDS_API_KEY):
+        return False
+    now = now or datetime.now(timezone.utc)
+    text = lambda t: t.strftime("%Y-%m-%d %H:%M:%S")
+    until = now + timedelta(minutes=config.ODDS_LEAD_MINUTES)
+    due = conn.execute("SELECT MAX(kickoff) FROM matches WHERE season = ? AND goals_home IS NULL AND is_result = 0 "
+                       "AND kickoff > ? AND kickoff <= ?", (now_season, text(now), text(until))).fetchone()[0]
+    if due is None or due <= (db.get_meta(conn, "odds_read_for") or ""):
+        return False
+    credits = db.get_meta(conn, "odds_credits") or {}
+    if credits.get("left", 1e9) < config.ODDS_MIN_CREDITS and credits["at"][:7] == text(now)[:7]:   # new every month
+        log(f"Quoten: nur noch {credits['left']:.0f} Credits in diesem Monat – keine Abfrage vor dem Anpfiff")
+        return False
+    try:
+        snapshot_odds_api(conn, now_season, config.ODDS_API_KEY, client, log, now)
+    except (FetchError, ValueError) as exc:           # the next call, minutes later, tries again
+        log(f"Quoten (The Odds API): nicht verfügbar ({str(exc).replace(config.ODDS_API_KEY, '***')})")
+        return False
+    with db.transaction(conn):
+        db.set_meta(conn, "odds_read_for", due)
+    return True
 
 
 def reading(conn, match_id: str, hours_before: float | None = None) -> dict | None:

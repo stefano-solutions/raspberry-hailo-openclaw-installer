@@ -512,3 +512,7 @@ table.kicktipp-one th[scope="row"] { font-weight: 500; }
   header.top { position: static; }
   .card { break-inside: avoid; }
 }
+
+textarea.copy { width: 100%; box-sizing: border-box; padding: 10px 12px; font: 16px/1.5 ui-monospace, Menlo, Consolas, monospace;
+  color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 8px; resize: vertical; }
+[data-copy] { font: inherit; font-weight: 600; padding: 10px 18px; border-radius: 8px; cursor: pointer; }

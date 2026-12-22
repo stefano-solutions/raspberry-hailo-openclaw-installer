@@ -13,11 +13,14 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .. import config, db, teams
+from .. import config, db, kicktipp, teams
 from . import queries, render
 
 STATIC = Path(__file__).resolve().parent / "static"
 CONTENT_TYPES = {".css": "text/css; charset=utf-8", ".js": "application/javascript; charset=utf-8"}
+# the tips may be read by the visitor's browser on Kicktipp's pages, nothing else
+KICKTIPP_CORS = {"Access-Control-Allow-Origin": "https://www.kicktipp.de", "Access-Control-Allow-Methods": "GET",
+                 "Access-Control-Allow-Private-Network": "true"}
 BUCKET_KEYS = [f"R:{a}-{b}" for a in config.BUCKET_LABELS for b in config.BUCKET_LABELS]
 
 
@@ -42,7 +45,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.quiet and not self.path.startswith("/static/"):
             super().log_message(fmt, *args)
 
-    def send(self, status: int, body: bytes, ctype: str, cache: str = "no-cache") -> None:
+    def send(self, status: int, body: bytes, ctype: str, cache: str = "no-cache", extra: dict | None = None) -> None:
         compressible = ctype.startswith("text/") or "json" in ctype or "javascript" in ctype
         gz = compressible and len(body) > 1400 and "gzip" in (self.headers.get("Accept-Encoding") or "")
         if gz:
@@ -56,6 +59,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", cache)
         self.send_header("X-Content-Type-Options", "nosniff")
+        for name, value in (extra or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
@@ -65,6 +70,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_HEAD(self):
         self.do_GET()
+
+    def do_OPTIONS(self):
+        """Browsers ask before a public page may read from a private address."""
+        known = self.path.split("?")[0] == "/api/kicktipp.json"
+        self.send(204 if known else 404, b"", "text/plain", extra=KICKTIPP_CORS if known else None)
+
+    def base_url(self) -> str:
+        """The address the visitor used; https behind `tailscale serve`."""
+        host = self.headers.get("Host") or ""
+        if not re.fullmatch(r"[A-Za-z0-9.-]+(:\d+)?|\[[0-9a-fA-F:]+\](:\d+)?", host):
+            host = "localhost"
+        return ("https" if self.headers.get("X-Forwarded-Proto") == "https" else "http") + "://" + host
 
     def do_GET(self):
         url = urllib.parse.urlsplit(self.path)
@@ -109,6 +126,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.html(render.facts_page(conn, meta, q.get("saison")))
         if path == "/kicktipp":
             return self.html(render.kicktipp_page(conn, meta))
+        if path == "/kicktipp/eintragen":
+            return self.html(render.kicktipp_fill_page(meta, self.base_url()))
+        if path == "/kicktipp.user.js":
+            return self.send(200, render.fill_userscript(self.base_url()).encode("utf-8"), CONTENT_TYPES[".js"])
         if path == "/system":
             return self.html(render.system_page(conn, meta))
         if path == "/api":
@@ -148,6 +169,17 @@ class Handler(BaseHTTPRequestHandler):
                                "played_without_xg": fresh.get("unrated", 0)},
                               ensure_ascii=False)
             return self.send(200, body.encode("utf-8"), "application/json; charset=utf-8")
+        if rest == "kicktipp.json":           # read by static/kicktipp-fill.js on kicktipp.de
+            advice = (db.get_meta(conn, "kicktipp") or {}).get("advice") or {}
+            tips, clubs = [], set()
+            for r in queries.fixtures(conn):
+                if r["id"] in advice:
+                    tip, source = kicktipp.final_tip(advice[r["id"]], r["kickoff"])
+                    tips.append({"kickoff": r["kickoff"], "home": r["home"], "away": r["away"], "tip": tip, "source": source})
+                    clubs.update((r["home"], r["away"]))
+            body = json.dumps({"tips": tips, "clubs": teams.spellings(clubs)}, ensure_ascii=False)
+            return self.send(200, body.encode("utf-8"), "application/json; charset=utf-8", cache="no-store",
+                             extra=KICKTIPP_CORS)
         if rest in ("rangliste.csv",) or re.fullmatch(r"\d{4}-\d{2}-\d{2}", rest):
             raw = rest if rest[0].isdigit() else q.get("datum")
             on = queries.parse_day(raw) if raw else date.today().isoformat()

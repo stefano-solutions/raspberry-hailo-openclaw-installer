@@ -169,6 +169,22 @@ def market_advice(conn, match_id: str) -> dict | None:
             "p_over": r["p_over"], "taken_at": r["taken_at"], "source": r["source"]}
 
 
+FRESH_HOURS = 3                # a reading this close to kickoff counts as "at kickoff"
+
+
+def final_tip(advice: dict, kickoff: str) -> tuple[list[int], str]:
+    """The tip to enter, and where it comes from: the market's once its odds are from the
+    last hours before kickoff (the best forecast there is), before that xG-Elo's own.
+    Earlier odds were no better than xG-Elo (research/ERGEBNISSE.md)."""
+    from datetime import datetime, timedelta
+    market = advice.get("market")
+    if market:
+        parse = lambda t: datetime.strptime(t[:19], "%Y-%m-%d %H:%M:%S")
+        if parse(kickoff) - parse(market["taken_at"]) <= timedelta(hours=FRESH_HOURS):
+            return market["tip"], "market"
+    return advice["tip"], "xg"
+
+
 # --- models side by side ------------------------------------------------------------
 STRATEGIES = ("expected", "without_draws", "favourite")
 BLEND = 0.2                    # share of xG-Elo in the blend with the early market

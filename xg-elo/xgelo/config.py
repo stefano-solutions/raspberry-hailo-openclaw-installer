@@ -101,4 +101,8 @@ USE_XGTABLES = os.environ.get("XGELO_XGTABLES", "1") != "0"
 # bookmaker odds for /kicktipp (sources/odds.py); a free key of the-odds-api.com adds a second source
 USE_ODDS = os.environ.get("XGELO_ODDS", "1") != "0"
 ODDS_API_KEY = os.environ.get("XGELO_ODDS_API_KEY", "").strip()
-ODDS_HOURS_BEFORE = float(os.environ.get("XGELO_ODDS_HOURS_BEFORE", "72"))   # the reading used for the tip
+# the reading used for the market tip: closest to this many hours before kickoff, 0 = the latest
+ODDS_HOURS_BEFORE = float(os.environ.get("XGELO_ODDS_HOURS_BEFORE", "0"))
+# `xgelo quoten` (every 5 minutes) reads the odds once, this many minutes before every kickoff
+ODDS_LEAD_MINUTES = float(os.environ.get("XGELO_ODDS_LEAD", "60"))
+ODDS_MIN_CREDITS = 50          # no such extra readings below this rest of the monthly credits

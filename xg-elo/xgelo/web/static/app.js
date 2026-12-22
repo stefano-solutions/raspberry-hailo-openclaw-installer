@@ -223,3 +223,17 @@
     edge();
   }
 })();
+
+/* copy buttons (render.copy_box); without https the browser only allows selecting */
+document.addEventListener("click", async (e) => {
+  const button = e.target.closest("[data-copy]");
+  if (!button) return;
+  const box = document.getElementById(button.dataset.copy), note = button.nextElementSibling;
+  let done = false;
+  try { await navigator.clipboard.writeText(box.value); done = true; } catch (_) {
+    box.focus();
+    box.select();
+    try { done = document.execCommand("copy"); } catch (_) { /* stays selected */ }
+  }
+  note.textContent = done ? "Kopiert." : "Bitte den markierten Text von Hand kopieren.";
+});

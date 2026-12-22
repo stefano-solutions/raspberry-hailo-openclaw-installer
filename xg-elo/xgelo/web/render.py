@@ -2,11 +2,13 @@
 
 import hashlib
 import json
+import re
+import urllib.parse
 from datetime import date, datetime, timezone
 from html import escape as h
 from pathlib import Path
 
-from .. import __version__, config, db, manual, promotions
+from .. import __version__, config, db, kicktipp, manual, promotions, teams
 from ..model import round_half_up
 from ..sources import odds
 from . import charts, facts, queries
@@ -50,6 +52,7 @@ ASSET_TOKEN = _asset_token()
 # not). /static/ still serves the files.
 _STATIC = Path(__file__).resolve().parent / "static"
 INLINE_CSS = (_STATIC / "style.css").read_text(encoding="utf-8")
+FILL_JS = (_STATIC / "kicktipp-fill.js").read_text(encoding="utf-8")
 INLINE_JS = (_STATIC / "app.js").read_text(encoding="utf-8")
 
 
@@ -718,6 +721,69 @@ MODEL_LABELS = {
 STRATEGY_LABELS = {"expected": "meiste erw. Punkte", "without_draws": "ohne Remis", "favourite": "Favorit 2:1"}
 
 
+def tips_text(games: list[dict], advice: dict) -> str:
+    """The tips as plain text to copy: a line per day, then 'Bayern – Werder Bremen → 3:1'."""
+    lines, day = [], None
+    for m in games:
+        d, mo, y = local_time(m["kickoff"])[:10].split(".")
+        if (y, mo, d) != day:
+            day = (y, mo, d)
+            lines.append(f"{y}-{mo}-{d}")
+        tip, _ = kicktipp.final_tip(advice[m["id"]], m["kickoff"])
+        lines.append(f'{teams.everyday_name(m["home"])} – {teams.everyday_name(m["away"])} → {_score(tip)}')
+    return "\n".join(lines)
+
+
+def copy_box(box_id: str, text: str, label: str, rows: int) -> str:
+    """Text field with a copy button (static/app.js)."""
+    return (f'<p><button type="button" data-copy="{box_id}">Kopieren</button> <span class="muted" role="status"></span></p>'
+            f'<textarea id="{box_id}" class="copy" readonly rows="{rows}" aria-label="{h(label)}">{h(text)}</textarea>')
+
+
+def _reading_rule() -> str:
+    hours = config.ODDS_HOURS_BEFORE
+    return f"der Stand etwa {hours:.0f} Stunden vor dem Anpfiff" if hours else "der letzte Stand vor dem Anpfiff"
+
+
+def fill_bookmark(base: str) -> str:
+    """static/kicktipp-fill.js as a javascript: bookmark."""
+    code = re.sub(r"/\*.*?\*/", "", FILL_JS, flags=re.S).replace("__BASE__", base)
+    return "javascript:" + urllib.parse.quote("\n".join(line.strip() for line in code.splitlines() if line.strip()),
+                                              safe="()[]{}=;,:/!*'$&|?+.-_~")
+
+
+def fill_userscript(base: str) -> str:
+    """The same for Tampermonkey & co.: fills whenever the page is opened."""
+    return ("// ==UserScript==\n// @name        xG-Elo Kicktipp\n// @description Trägt die Tipps von xG-Elo ein, speichert nicht\n"
+            "// @version     1.0\n// @match       https://www.kicktipp.de/*/tippabgabe*\n// @grant       none\n"
+            "// @run-at      document-idle\n// ==/UserScript==\n" + FILL_JS.replace("__BASE__", base))
+
+
+def kicktipp_fill_page(meta: dict, base: str) -> str:
+    mark = h(fill_bookmark(base))
+    warn = ("" if base.startswith("https://") else '<p class="note"><b>Achtung:</b> Diese Seite ist gerade ohne https geöffnet. '
+            "Kicktipp darf die Tipps dann nicht lesen. Bitte die https-Adresse (Tailscale) öffnen und das Lesezeichen dort "
+            "anlegen.</p>")
+    body = f"""<section class="head"><h1>Tipps bei Kicktipp eintragen</h1>
+<p class="sub">Ein Lesezeichen füllt die Tippabgabe in deinem Browser aus. Angemeldet bist du selbst, gespeichert wird erst,
+wenn du es antippst.</p></section>{warn}
+<section class="card"><h2>Einmal einrichten</h2>
+<p><b>Computer:</b> Diesen Link in die Lesezeichenleiste ziehen: <a class="bookmarklet" href="{mark}">xG-Elo eintragen</a></p>
+<p><b>iPhone (Safari):</b></p><ol><li>Den Text unten kopieren.</li><li>Irgendeine Seite als Lesezeichen sichern, Name
+„xG-Elo eintragen“.</li><li>Lesezeichen öffnen, „Bearbeiten“, das neue antippen und die Adresse durch den kopierten Text
+ersetzen.</li></ol>
+{copy_box("mark", fill_bookmark(base), "Text für das Lesezeichen", 4)}
+<p class="legend">Mit Tampermonkey oder „Userscripts“ für Safari geht es ohne Antippen: <a href="/kicktipp.user.js">Skript
+installieren</a>. Es füllt aus, sobald du die Tippabgabe öffnest.</p></section>
+<section class="card"><h2>Jeden Spieltag</h2><ol><li>Auf <b>www.kicktipp.de</b> im Browser (nicht in der App) anmelden und die Tippabgabe deiner Runde öffnen.</li>
+<li>Lesezeichen antippen: Leere Felder werden gefüllt, abweichende Tipps überschrieben.</li><li>Prüfen und speichern.</li></ol>
+<p>Für die besten Tipps in der letzten Stunde vor dem Anpfiff noch einmal machen: Etwa {config.ODDS_LEAD_MINUTES:.0f} Minuten vorher
+liest xG-Elo frische Quoten, dann gilt der Markt-Tipp. Davor steht dort der Tipp von xG-Elo.</p></section>
+<section class="card"><h2>Warum nicht ganz automatisch?</h2><p>Kicktipp hat keine Schnittstelle und prüft bei der Anmeldung,
+ob ein Mensch davor sitzt, um automatisierte Programme fernzuhalten. xG-Elo umgeht das nicht.</p></section>"""
+    return page("Kicktipp eintragen", body, "/kicktipp", meta)
+
+
 NO_TOTALS = "Quote für über/unter 2,5 Tore fehlt noch, gerechnet mit 2,75 Toren"
 
 
@@ -816,11 +882,21 @@ def kicktipp_page(conn, meta: dict) -> str:
                      '<th class="n" title="Punkte, die dieser Tipp im Schnitt bringt, gerechnet auf echte Ergebnisse">erw. Pkt</th>'
                      '<th class="n" title="Wahrscheinlichkeit, dass die Tendenz des Tipps stimmt (mindestens die Tendenz-Punkte)">'
                      'Tendenz</th><th class="n" title="Wahrscheinlichkeit, dass das Spiel wirklich remis endet">Remis</th>'
-                     '<th class="n" title="Siegtipp mit den meisten erwarteten Punkten nach den Wettquoten (Stand etwa '
-                     f'{config.ODDS_HOURS_BEFORE:.0f} Stunden vor Anpfiff, sonst der letzte)">Markt</th>'
+                     '<th class="n" title="Siegtipp mit den meisten erwarteten Punkten nach den Wettquoten '
+                     f'({_reading_rule()})">Markt</th>'
                      '<th>andere Tipps (erw. Pkt)</th></tr></thead><tbody>' + "".join(trs) + "</tbody></table></div>")
     if not parts:
         parts.append('<p class="empty">Keine offenen Partien mit Tipp – das nächste Update rechnet sie.</p>')
+
+    copy = ""
+    if groups:
+        games = next(iter(groups.values()))
+        text = tips_text(games, advice)
+        fresh = sum(kicktipp.final_tip(advice[m["id"]], m["kickoff"])[1] == "market" for m in games)
+        copy = ('<section class="card"><h2>Tipps kopieren</h2>'
+                + copy_box("tips-text", text, "Tipps des nächsten Spieltags", text.count("\n") + 1)
+                + f'<p class="legend">Offene Spiele des nächsten Spieltags. {fresh} von {len(games)} Tipps mit Quoten kurz vor dem '
+                'Anpfiff (Markt-Tipp), die übrigen von xG-Elo.</p></section>')
 
     shown = [advice[m["id"]].get("market") for games in list(groups.values())[:3] for m in games]
     market_note = ""
@@ -861,7 +937,9 @@ Punkte nach der Regel {rule[0]}/{rule[1]}/{rule[2]}.</p>
 
     body = f"""<section class="head"><h1>Kicktipp</h1>
 <p class="sub">Was tippen? Punkte nach der Kicktipp-Standardregel: exaktes Ergebnis {rule[0]}, richtige Tordifferenz
-{rule[1]} (nicht bei Remis), richtige Tendenz {rule[2]}. <a href="/api/kicktipp.csv">CSV</a></p></section>
+{rule[1]} (nicht bei Remis), richtige Tendenz {rule[2]}. <a href="/api/kicktipp.csv">CSV</a></p>
+<p><a href="/kicktipp/eintragen"><b>Bei Kicktipp eintragen</b></a></p></section>
+{copy}
 {market_note}
 {"".join(parts)}
 <p class="note"><b>Kurz:</b> Der Tipp ist der Siegtipp mit den meisten erwarteten Kicktipp-Punkten nach den
@@ -872,8 +950,8 @@ getippt, sie haben in der Rückrechnung unten Punkte gekostet. Die Zahlen neben 
 {_models_section(data.get("models"))}
 <section class="card"><h2>Woher die Quoten kommen</h2>
 <p>Bei jeder Aktualisierung (07:20 und 23:40) liest xG-Elo die Quoten der kommenden Spiele und speichert jeden Stand mit
-Zeitpunkt; für den Markt-Tipp gilt der Stand, der etwa {config.ODDS_HOURS_BEFORE:.0f} Stunden vor dem Anpfiff liegt (fehlt er,
-der letzte). Quellen: <b>football-data.co.uk</b> (ohne Anmeldung; die Datei der kommenden Runde mit dem Schnitt mehrerer
+Zeitpunkt; dazu einmal etwa {config.ODDS_LEAD_MINUTES:.0f} Minuten vor jedem Anpfiff.
+Für den Markt-Tipp gilt {_reading_rule()}. Quellen: <b>football-data.co.uk</b> (ohne Anmeldung; die Datei der kommenden Runde mit dem Schnitt mehrerer
 Anbieter, dazu je Saison Vorab- und Schlussquoten für die Rückrechnung) und, mit einem kostenlosen Schlüssel in
 <code>XGELO_ODDS_API_KEY</code>, <b>The Odds API</b> (Quoten mehrere Tage im Voraus, zwei Credits je Abruf). Die Quoten werden
 ohne Buchmacher-Marge in Wahrscheinlichkeiten umgerechnet; die Wahrscheinlichkeit jedes Ergebnisses folgt aus 1-X-2 und

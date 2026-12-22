@@ -56,6 +56,7 @@ class Client:
         self.user_agent = user_agent
         self.timeout = timeout
         self.sleep = sleep
+        self.headers: dict = {}         # of the last answer, lower-case names
         self.primed: set[str] = set()   # sites whose start page was fetched (cookies)
 
     def get(self, url: str, headers: dict | None = None, retries: int = 3) -> bytes:
@@ -73,6 +74,7 @@ class Client:
                 req = urllib.request.Request(url, headers=req_headers)
                 with self.opener.open(req, timeout=self.timeout) as resp:
                     body = resp.read()
+                    self.headers = {k.lower(): v for k, v in resp.headers.items()}
                     if resp.headers.get("Content-Encoding") == "gzip" or body[:2] == b"\x1f\x8b":
                         body = gzip.decompress(body)
                     return body

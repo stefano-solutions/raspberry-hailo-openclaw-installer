@@ -180,6 +180,17 @@ def _update(conn, args) -> int:
     return 0
 
 
+def cmd_odds(args) -> int:
+    """Odds shortly before kickoff; run by xgelo-odds.timer every 5 minutes."""
+    from . import kicktipp
+    from .sources import odds
+    with closing(db.connect(args.db)) as conn:
+        db.init(conn)
+        if odds.before_kickoff(conn, current_season()):
+            print(f"Markt-Tipps erneuert: {kicktipp.refresh_market(conn)} Spiele")
+    return 0
+
+
 def cmd_probe(args) -> int:
     """Fetch one season from Understat without touching the database: checks the
     connection, the data format and the club-name mapping before the first import."""
@@ -464,6 +475,7 @@ def main(argv=None) -> int:
     u.add_argument("--seasons", help="z. B. 2020-2026 oder 2023,2024 (Startjahre)")
     u.add_argument("--all", action="store_true", help="alle Saisons ab XGELO_FIRST_SEASON neu holen")
     u.set_defaults(fn=cmd_update)
+    sub.add_parser("quoten", help="Quoten lesen, wenn in der nächsten Stunde ein Spiel beginnt").set_defaults(fn=cmd_odds)
     pr = sub.add_parser("probe", help="Understat testen, ohne etwas zu speichern")
     pr.add_argument("--season", type=int, help="Startjahr, Standard: aktuelle Saison")
     pr.set_defaults(fn=cmd_probe)

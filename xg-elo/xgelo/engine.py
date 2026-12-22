@@ -162,7 +162,7 @@ def pairings(sim: Simulation, clubs, hist: model.Histogram) -> list[dict]:
 
 
 # settings that change no computed number
-_NO_INPUT = {"ODDS_API_KEY", "ODDS_HOURS_BEFORE", "HOST", "PORT", "USER_AGENT", "HTTP_TIMEOUT", "BACKUP_KEEP",
+_NO_INPUT = {"ODDS_API_KEY", "ODDS_HOURS_BEFORE", "ODDS_LEAD_MINUTES", "ODDS_MIN_CREDITS", "HOST", "PORT", "USER_AGENT", "HTTP_TIMEOUT", "BACKUP_KEEP",
              "OVERDUE_HOURS", "STALE_IMPORT_HOURS"}
 
 

@@ -61,8 +61,9 @@ as_user() {
 
 if $UNINSTALL; then
     say "Dienste stoppen und entfernen"
-    systemctl disable --now xgelo.service xgelo-update.timer 2>/dev/null || true
-    rm -f "$UNIT_DIR/xgelo.service" "$UNIT_DIR/xgelo-update.service" "$UNIT_DIR/xgelo-update.timer"
+    systemctl disable --now xgelo.service xgelo-update.timer xgelo-odds.timer 2>/dev/null || true
+    rm -f "$UNIT_DIR/xgelo.service" "$UNIT_DIR/xgelo-update.service" "$UNIT_DIR/xgelo-update.timer" \
+        "$UNIT_DIR/xgelo-odds.service" "$UNIT_DIR/xgelo-odds.timer"
     systemctl daemon-reload
     say "Entfernt. Datenbank bleibt in $DATA_DIR"
     exit 0
@@ -73,7 +74,7 @@ fi
 [[ "$PORT" =~ ^[0-9]+$ ]] || die "XGELO_PORT ist keine Zahl: $PORT"
 
 if $PRINT_ONLY; then
-    for f in xgelo.service xgelo-update.service xgelo-update.timer; do
+    for f in xgelo.service xgelo-update.service xgelo-update.timer xgelo-odds.service xgelo-odds.timer; do
         echo "### $UNIT_DIR/$f"
         render "$DEPLOY_DIR/$f"
         echo
@@ -110,12 +111,12 @@ if $DO_IMPORT; then
 fi
 
 say "systemd-Units installieren"
-for f in xgelo.service xgelo-update.service xgelo-update.timer; do
+for f in xgelo.service xgelo-update.service xgelo-update.timer xgelo-odds.service xgelo-odds.timer; do
     render "$DEPLOY_DIR/$f" > "$UNIT_DIR/$f"
     chmod 0644 "$UNIT_DIR/$f"
 done
 systemctl daemon-reload
-systemctl enable --now xgelo.service xgelo-update.timer
+systemctl enable --now xgelo.service xgelo-update.timer xgelo-odds.timer
 systemctl restart xgelo.service
 
 sleep 1

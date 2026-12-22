@@ -10,7 +10,7 @@ import unittest
 import urllib.error
 import urllib.request
 
-from xgelo import promotions
+from xgelo import promotions, teams
 from xgelo.web import server
 from tests import synthetic
 
@@ -48,7 +48,7 @@ class PagesTest(unittest.TestCase):
         paths = ["/", "/?datum=2015-03-01", "/spiele", "/spiele?saison=2014", "/spiele?saison=alle&verein=fc-koeln",
                  "/spiele?saison=kaputt", f"/spiel/{MATCH_ID}", f"/spiel/{FIXTURE_ID}", "/verein/bayern-muenchen",
                  "/verein/fc-koeln?ab=alle", "/vorschau", "/tabelle", "/tabelle?saison=2015", "/aufstieg",
-                 "/system", "/api", "/kicktipp", "/fakten", "/fakten?saison=2016", "/duell", "/duell?heim=fc-koeln&gast=bayern-muenchen",
+                 "/system", "/api", "/kicktipp", "/kicktipp/eintragen", "/fakten", "/fakten?saison=2016", "/duell", "/duell?heim=fc-koeln&gast=bayern-muenchen",
                  "/duell?heim=kaputt&gast=bayern-muenchen", "/duell?heim=fc-koeln&gast=fc-koeln"]
         for p in paths:
             status, headers, body = get(p)
@@ -109,6 +109,23 @@ class PagesTest(unittest.TestCase):
         self.assertRegex(lines[1].split(",")[3], r"^[0-4]:[0-4]$")
         self.assertEqual(lines[0].split(",")[9:], ["FavouriteTip", "FavouriteExpectedPoints", "KickoffGermanTime",
                                                    "MarketTip", "MarketExpectedPoints"])
+
+    def test_tips_for_the_fill_helper(self):
+        status, headers, body = get("/api/kicktipp.json")
+        data = json.loads(body)
+        self.assertEqual((status, headers["Access-Control-Allow-Origin"]), (200, "https://www.kicktipp.de"))
+        t = data["tips"][0]
+        self.assertEqual(t["source"], "xg")
+        self.assertEqual(data["clubs"][teams.normalize(teams.display_name(t["home"]))], t["home"])
+        self.assertIsNone(get("/api/kicktipp.csv")[1]["Access-Control-Allow-Origin"])
+
+    def test_fill_helper_knows_its_own_address(self):
+        ask = {"Host": "pi.example.ts.net", "X-Forwarded-Proto": "https"}
+        self.assertIn('const base = "https://pi.example.ts.net"', get("/kicktipp.user.js", ask)[2].decode())
+        page = get("/kicktipp/eintragen", ask)[2].decode()
+        self.assertIn("javascript:", page)
+        self.assertNotIn("__BASE__", page)
+        self.assertNotIn("alert(1)", get("/kicktipp.user.js", {"Host": 'x";alert(1);"'})[2].decode())
 
     def test_xg_table_shows_luck(self):
         text = get("/tabelle?saison=2015")[2].decode()
