@@ -136,6 +136,42 @@ class AdviceTest(unittest.TestCase):
                          "Leverkusen – Frankfurt → 2:1\nElversberg – Hamburger SV → 1:2\n2026-12-20\nUnion Berlin – Hoffenheim → 1:2")
         self.assertIn('data-copy="tips-text"', render.kicktipp_page(self.conn, {}))
 
+    def test_record_of_tips(self):
+        from datetime import datetime, timezone
+        conn = db.connect(":memory:")
+        db.init(conn)
+        conn.execute("INSERT INTO teams(key, name, short) VALUES('fc-koeln','1. FC Köln','KOE'), ('mainz-05','Mainz','M05')")
+        conn.execute("INSERT INTO matches VALUES('a',2026,'2027-01-09 14:30:00','fc-koeln','mainz-05',0,NULL,NULL,NULL,NULL,'t','')")
+        at = lambda hour: datetime(2027, 1, 9, hour, 0, tzinfo=timezone.utc)
+        db.set_meta(conn, "kicktipp", {"advice": {"a": {"tip": [2, 1]}}})
+        conn.commit()
+        self.assertEqual(kicktipp.record_tips(conn, at(8)), 1)
+        self.assertIsNone(kicktipp.record(conn, 2026))
+        self.assertIn("<h2>Bilanz</h2>", render._record_section(conn, 2026))
+        fresh = {"tip": [2, 1], "market": {"tip": [1, 2], "taken_at": "2027-01-09 13:30:00"}}
+        db.set_meta(conn, "kicktipp", {"advice": {"a": fresh}})
+        conn.commit()
+        self.assertEqual(kicktipp.record_tips(conn, at(14)), 1)
+        db.set_meta(conn, "kicktipp", {"advice": {"a": {"tip": [4, 0]}}})
+        conn.commit()
+        self.assertEqual(kicktipp.record_tips(conn, at(15)), 0)             # kicked off: stays
+        conn.execute("UPDATE matches SET id = 'us:1', goals_home = 1, goals_away = 2")
+        conn.commit()
+        r = kicktipp.record(conn, 2026)
+        self.assertEqual((r["games"], r["final"], r["xg"], r["market"], r["fresh"]), (1, 4, 0, 4, 1))
+        self.assertIn("Köln – Mainz", render._record_section(conn, 2026))
+        conn.close()
+
+    def test_calendar(self):
+        game = {"id": "a", "kickoff": "2027-01-09 14:30:00", "home": "fc-koeln", "away": "mainz-05", "timed": True}
+        with mock.patch.object(queries, "fixtures", return_value=[game, {**game, "id": "b", "timed": False}]), \
+                mock.patch.object(db, "get_meta", return_value={"advice": {"a": {}, "b": {}}}):
+            ics = render.calendar(None, "https://pi.example.ts.net")
+        self.assertEqual(ics.count("BEGIN:VEVENT"), 1)
+        self.assertIn("DTSTART:20270109T134000Z\r\nDTEND:20270109T143000Z", ics)
+        self.assertIn("Anpfiff 15:30 Uhr", ics.replace("\r\n ", ""))
+        self.assertTrue(all(len(line.encode()) <= 75 for line in ics.split("\r\n")))
+
     def test_market_tip_marks(self):
         self.assertEqual(render._market_class([2, 1], (2, 1)), "")
         self.assertEqual(render._market_class([2, 1], (1, 0)), "diff")

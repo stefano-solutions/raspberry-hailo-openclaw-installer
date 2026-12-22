@@ -50,6 +50,20 @@ CREATE TABLE IF NOT EXISTS second_division (
     PRIMARY KEY (season, position)
 );
 
+-- The tips as they stood before kickoff, never changed afterwards (see kicktipp.record_tips).
+-- By pairing, not by match id: a game can change its id with its source.
+CREATE TABLE IF NOT EXISTS tip_log (
+    season      INTEGER NOT NULL,
+    home        TEXT NOT NULL,
+    away        TEXT NOT NULL,
+    recorded_at TEXT NOT NULL,              -- UTC, last time before kickoff
+    xg          TEXT NOT NULL,              -- 'h:a'
+    market      TEXT,                       -- 'h:a', NULL without odds
+    final       TEXT NOT NULL,              -- the tip shown to enter
+    source      TEXT NOT NULL,              -- of the final tip: xg | market
+    PRIMARY KEY (season, home, away)
+);
+
 -- Derived data (rebuilt by the engine) ----------------------------------------
 CREATE TABLE IF NOT EXISTS match_calc (
     match_id    TEXT PRIMARY KEY REFERENCES matches(id),

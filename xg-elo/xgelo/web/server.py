@@ -128,6 +128,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.html(render.kicktipp_page(conn, meta))
         if path == "/kicktipp/eintragen":
             return self.html(render.kicktipp_fill_page(meta, self.base_url()))
+        if path == "/kicktipp.ics":
+            return self.send(200, render.calendar(conn, self.base_url()).encode("utf-8"), "text/calendar; charset=utf-8")
         if path == "/kicktipp.user.js":
             return self.send(200, render.fill_userscript(self.base_url()).encode("utf-8"), CONTENT_TYPES[".js"])
         if path == "/system":

@@ -163,6 +163,8 @@ def _update(conn, args) -> int:
     except Exception as exc:         # odds are an extra: the update still counts
         print(f"Quoten: {exc}", file=sys.stderr)
     engine.compute_if_changed(conn)
+    from . import kicktipp
+    kicktipp.record_tips(conn)
     if failed:
         from . import manual
         rest = [s for s in failed if not (s == now and schedule)]
@@ -188,6 +190,7 @@ def cmd_odds(args) -> int:
         db.init(conn)
         if odds.before_kickoff(conn, current_season()):
             print(f"Markt-Tipps erneuert: {kicktipp.refresh_market(conn)} Spiele")
+            kicktipp.record_tips(conn)
     return 0
 
 

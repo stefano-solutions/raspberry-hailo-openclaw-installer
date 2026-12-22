@@ -185,6 +185,56 @@ def final_tip(advice: dict, kickoff: str) -> tuple[list[int], str]:
     return advice["tip"], "xg"
 
 
+def record_tips(conn, now=None) -> int:
+    """Write down the tips of the games not yet kicked off; the entry of a game that has
+    started stays as it was. The honest record behind /kicktipp: no tip made afterwards."""
+    from datetime import datetime, timezone
+    from . import db
+    stamp = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%d %H:%M:%S")
+    advice = (db.get_meta(conn, "kicktipp") or {}).get("advice") or {}
+    text = lambda t: f"{t[0]}:{t[1]}"
+    rows = []
+    for mid, season, kickoff, home, away in conn.execute(
+            "SELECT id, season, kickoff, home, away FROM matches WHERE goals_home IS NULL AND is_result = 0 "
+            "AND kickoff > ?", (stamp,)):
+        if mid in advice:
+            a = advice[mid]
+            tip, source = final_tip(a, kickoff)
+            market = text(a["market"]["tip"]) if a.get("market") else None
+            rows.append((season, home, away, stamp, text(a["tip"]), market, text(tip), source))
+    with db.transaction(conn):
+        conn.executemany("INSERT OR REPLACE INTO tip_log VALUES(?,?,?,?,?,?,?,?)", rows)
+    return len(rows)
+
+
+def record(conn, season: int) -> dict | None:
+    """Points of the recorded tips in the games played since. `market` counts on the games
+    with odds only, `xg_same` is xG-Elo on exactly those."""
+    import sqlite3
+    try:
+        rows = conn.execute(
+            "SELECT m.kickoff, m.home, m.away, m.goals_home, m.goals_away, t.xg, t.market, t.final, t.source FROM tip_log t "
+            "JOIN matches m ON m.season = t.season AND m.home = t.home AND m.away = t.away WHERE t.season = ? "
+            "AND m.goals_home IS NOT NULL AND m.goals_away IS NOT NULL ORDER BY m.kickoff, m.home", (season,)).fetchall()
+    except sqlite3.OperationalError:          # database from before the log
+        return None
+    if not rows:
+        return None
+    out = {"games": len(rows), "final": 0, "xg": 0, "market": 0, "xg_same": 0, "market_games": 0, "fresh": 0, "list": []}
+    for r in rows:
+        res = (r["goals_home"], r["goals_away"])
+        pts = {k: points(tuple(map(int, r[k].split(":"))), res) for k in ("final", "xg", "market") if r[k]}
+        out["final"] += pts["final"]
+        out["xg"] += pts["xg"]
+        if "market" in pts:
+            out["market"] += pts["market"]
+            out["xg_same"] += pts["xg"]
+            out["market_games"] += 1
+        out["fresh"] += r["source"] == "market"
+        out["list"].append({**dict(r), "points": pts})
+    return out
+
+
 # --- models side by side ------------------------------------------------------------
 STRATEGIES = ("expected", "without_draws", "favourite")
 BLEND = 0.2                    # share of xG-Elo in the blend with the early market

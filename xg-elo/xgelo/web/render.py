@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 import urllib.parse
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from html import escape as h
 from pathlib import Path
 
@@ -52,6 +52,7 @@ ASSET_TOKEN = _asset_token()
 # not). /static/ still serves the files.
 _STATIC = Path(__file__).resolve().parent / "static"
 INLINE_CSS = (_STATIC / "style.css").read_text(encoding="utf-8")
+REMIND_MINUTES = 50                          # calendar entry before kickoff; the odds are read at 60
 FILL_JS = (_STATIC / "kicktipp-fill.js").read_text(encoding="utf-8")
 INLINE_JS = (_STATIC / "app.js").read_text(encoding="utf-8")
 
@@ -734,6 +735,64 @@ def tips_text(games: list[dict], advice: dict) -> str:
     return "\n".join(lines)
 
 
+def calendar(conn, base: str) -> str:
+    """Reminders to subscribe to: one entry before every fixed kickoff, once the fresh odds are in."""
+    advice = (db.get_meta(conn, "kicktipp") or {}).get("advice") or {}
+    slots: dict = {}
+    for m in queries.fixtures(conn):
+        if m["timed"] and m["id"] in advice:
+            slots.setdefault(m["kickoff"], []).append(m)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    text = lambda s: s.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//xG-Elo//Kicktipp//DE", "X-WR-CALNAME:Kicktipp (xG-Elo)",
+             "REFRESH-INTERVAL;VALUE=DURATION:PT6H", "X-PUBLISHED-TTL:PT6H"]
+    for kickoff, games in slots.items():
+        at = datetime.strptime(kickoff[:16], "%Y-%m-%d %H:%M")
+        names = [f'{teams.everyday_name(m["home"])} – {teams.everyday_name(m["away"])}' for m in games]
+        clock = lambda d: d.strftime("%Y%m%dT%H%M%SZ")
+        lines += ["BEGIN:VEVENT", f"UID:{clock(at)}@xgelo", f"DTSTAMP:{stamp}",
+                  f"DTSTART:{clock(at - timedelta(minutes=REMIND_MINUTES))}", f"DTEND:{clock(at)}",
+                  "SUMMARY:" + text("Kicktipp aktualisieren: " + (names[0] if len(names) == 1 else f"{len(names)} Spiele")),
+                  "DESCRIPTION:" + text("\n".join([f"Anpfiff {local_time(kickoff)[11:]} Uhr", *names, base + "/kicktipp"])),
+                  f"URL:{base}/kicktipp", "TRANSP:TRANSPARENT", "BEGIN:VALARM", "ACTION:DISPLAY",
+                  "DESCRIPTION:Kicktipp", "TRIGGER:PT0M", "END:VALARM", "END:VEVENT"]
+    lines.append("END:VCALENDAR")
+    out = []
+    for line in lines:                       # at most 75 bytes a line, the rest folded
+        while len(line.encode()) > 74:
+            cut = 74
+            while len(line[:cut].encode()) > 74:
+                cut -= 1
+            out.append(line[:cut])
+            line = " " + line[cut:]
+        out.append(line)
+    return "\r\n".join(out) + "\r\n"
+
+
+def _record_section(conn, season: int) -> str:
+    """How the tips written down before kickoff have done since."""
+    r = kicktipp.record(conn, season)
+    if not r:
+        return ('<section class="card"><h2>Bilanz</h2><p class="legend">Jeder Tipp wird vor dem Anpfiff festgehalten und danach '
+                "nicht mehr geändert. Sobald die ersten dieser Spiele gespielt sind, stehen hier die Punkte.</p></section>")
+    line = lambda name, pts, n: (f'<tr><td>{name}</td><td class="n">{n}</td><td class="n"><b>{pts}</b></td>'
+                                 f'<td class="n">{dec(pts / n, 2) if n else "–"}</td></tr>')
+    rows = line("Eingetragener Tipp", r["final"], r["games"]) + line("xG-Elo", r["xg"], r["games"])
+    if r["market_games"]:
+        rows += line("Markt", r["market"], r["market_games"])
+        if r["market_games"] != r["games"]:
+            rows += line("xG-Elo, dieselben Spiele wie Markt", r["xg_same"], r["market_games"])
+    games = "".join(f'<tr><td>{date_de(g["kickoff"])}</td><td>{h(teams.everyday_name(g["home"]))} – {h(teams.everyday_name(g["away"]))}</td>'
+                    f'<td class="n"><b>{g["goals_home"]}:{g["goals_away"]}</b></td><td class="n">{g["final"]}</td>'
+                    f'<td class="n">{g["points"]["final"]}</td></tr>' for g in reversed(r["list"]))
+    return f"""<section class="card"><h2>Bilanz {season_label(season)}</h2>
+<p class="legend">Tipps, wie sie vor dem Anpfiff hier standen, gewertet mit den echten Toren. {r["fresh"]} von {r["games"]} mit
+Quoten kurz vor dem Anpfiff. Erst nach mehreren Hundert Spielen sagt ein Unterschied etwas aus.</p>
+<div class="scroll"><table class="plain"><thead><tr><th>Tipp</th><th class="n">Spiele</th><th class="n">Punkte</th><th class="n">je Spiel</th></tr></thead>
+<tbody>{rows}</tbody></table></div><details class="table-view"><summary>Alle Spiele</summary><div class="scroll"><table class="plain"><thead><tr><th>Datum</th>
+<th>Spiel</th><th class="n">Ergebnis</th><th class="n">Tipp</th><th class="n">Punkte</th></tr></thead><tbody>{games}</tbody></table></div></details></section>"""
+
+
 def copy_box(box_id: str, text: str, label: str, rows: int) -> str:
     """Text field with a copy button (static/app.js)."""
     return (f'<p><button type="button" data-copy="{box_id}">Kopieren</button> <span class="muted" role="status"></span></p>'
@@ -761,6 +820,7 @@ def fill_userscript(base: str) -> str:
 
 def kicktipp_fill_page(meta: dict, base: str) -> str:
     mark = h(fill_bookmark(base))
+    cal = re.sub("^https?", "webcal", base) + "/kicktipp.ics"
     warn = ("" if base.startswith("https://") else '<p class="note"><b>Achtung:</b> Diese Seite ist gerade ohne https geöffnet. '
             "Kicktipp darf die Tipps dann nicht lesen. Bitte die https-Adresse (Tailscale) öffnen und das Lesezeichen dort "
             "anlegen.</p>")
@@ -779,6 +839,9 @@ installieren</a>. Es füllt aus, sobald du die Tippabgabe öffnest.</p></section
 <li>Lesezeichen antippen: Leere Felder werden gefüllt, abweichende Tipps überschrieben.</li><li>Prüfen und speichern.</li></ol>
 <p>Für die besten Tipps in der letzten Stunde vor dem Anpfiff noch einmal machen: Etwa {config.ODDS_LEAD_MINUTES:.0f} Minuten vorher
 liest xG-Elo frische Quoten, dann gilt der Markt-Tipp. Davor steht dort der Tipp von xG-Elo.</p></section>
+<section class="card"><h2>Erinnerung im Kalender</h2><p><a href="{h(cal)}">Kalender abonnieren</a>: ein Eintrag
+{REMIND_MINUTES} Minuten vor jedem festen Anpfiff, wenn die frischen Quoten da sind. Fragt das iPhone, ob Hinweise entfernt
+werden sollen, das bitte ausschalten. Öffnet der Link nichts, in der Kalender-App ein Kalenderabo mit dieser Adresse anlegen: <code>{h(base)}/kicktipp.ics</code></p></section>
 <section class="card"><h2>Warum nicht ganz automatisch?</h2><p>Kicktipp hat keine Schnittstelle und prüft bei der Anmeldung,
 ob ein Mensch davor sitzt, um automatisierte Programme fernzuhalten. xG-Elo umgeht das nicht.</p></section>"""
     return page("Kicktipp eintragen", body, "/kicktipp", meta)
@@ -946,6 +1009,7 @@ Punkte nach der Regel {rule[0]}/{rule[1]}/{rule[2]}.</p>
 xG-Ergebnis-Wahrscheinlichkeiten von xG-Elo. Meist ist das 2:1 bzw. 1:2: Alle Siegtipps teilen sich die Tendenz-Punkte, ein
 Tor Vorsprung ist der häufigste Sieg und 2:1 dabei das häufigste Ergebnis; bei klaren Favoriten 3:1. Remis werden nicht
 getippt, sie haben in der Rückrechnung unten Punkte gekostet. Die Zahlen neben dem Tipp gelten für echte Ergebnisse.</p>
+{_record_section(conn, fixtures[0]["season"] if fixtures else (queries.seasons(conn) or [0])[-1])}
 {evidence}
 {_models_section(data.get("models"))}
 <section class="card"><h2>Woher die Quoten kommen</h2>
