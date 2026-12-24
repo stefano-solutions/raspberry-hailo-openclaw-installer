@@ -157,6 +157,9 @@ def _update(conn, args) -> int:
         except Exception as exc:     # a site that changed: the rest of the update still counts
             print(f"xgscore.io: {exc}", file=sys.stderr)
     _fetch_second_division(conn, print)
+    if config.USE_OPENLIGADB_FIXTURES:
+        from .sources import openligadb
+        openligadb.fill_matchdays(conn)
     from .sources import odds
     try:
         odds.update(conn, now)

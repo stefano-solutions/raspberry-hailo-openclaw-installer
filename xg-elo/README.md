@@ -106,7 +106,7 @@ hebt das ab dem nächsten Start auf.
 | `/system` | Betrieb (fehlende Daten mit Ursache und Befehl), Methodik, aktuelle Parameter, xG-Quellen, Ergebnis-Histogramm, HFA-Verlauf und Prognosegüte ohne Blick in die Zukunft (Trefferquote, RPS und Kalibrierung gegenüber einer Prognose ohne Elo, je Saison; das Histogramm wird dafür zu Beginn jeder Saison nur aus den Spielen davor geschätzt). |
 | `/api` | CSV-Schnittstellen im Stil der ClubElo-API (siehe unten). |
 
-Understat liefert keine Spieltagsnummern. Die Spieltage werden deshalb aus der Reihenfolge der Spiele abgeleitet, und Nachholspiele erscheinen beim Spieltag ihres Termins.
+Understat liefert keine Spieltagsnummern. Die offiziellen kommen von OpenLigaDB (ein Abruf je Saison, danach gespeichert); Nachholspiele stehen damit bei ihrem eigentlichen Spieltag. Fehlen sie noch, wird aus der Reihenfolge der Spiele geschätzt.
 
 Die Diagramme werden auf dem Server als SVG erzeugt. Ein kleines Skript zeigt beim
 Überfahren (oder mit Tab und Pfeiltasten) die Werte aller Linien an diesem Tag.
@@ -459,7 +459,7 @@ Umgebungsvariablen. Für die Dienste trägt man sie in `~/.local/share/xgelo/xge
 ## Entwicklung
 
 ```bash
-python3 -m unittest discover -s tests -t .     # 246 Tests, knapp eine Minute auf dem Pi
+python3 -m unittest discover -s tests -t .     # 248 Tests, knapp eine Minute auf dem Pi
 ```
 
 Die Tests nutzen **synthetische** Saisons (`tests/synthetic.py`). Die Vereine je Saison

@@ -134,15 +134,22 @@ def kickoff_fixed(conn, m: dict) -> bool:
     return same < 8 or m["kickoff"][:10] <= (date.today() + timedelta(days=21)).isoformat()
 
 
-def with_matchdays(rows: list[dict]) -> list[dict]:
-    """Understat has no round numbers: a match gets the round after the more
-    advanced of both clubs (exact for regular weeks, approximate for
-    re-scheduled games). Rows must be one complete season in kickoff order."""
+def with_matchdays(conn, rows: list[dict]) -> list[dict]:
+    """Adds the official matchday (OpenLigaDB). Until it is known, a match gets the round
+    after the more advanced of both clubs: exact for regular weeks, too high around
+    re-scheduled games. Rows must be one complete season in kickoff order."""
+    official = {}
+    if rows:
+        try:
+            official = {(h, a): n for h, a, n in conn.execute(
+                "SELECT home, away, number FROM matchdays WHERE season = ?", (rows[0]["season"],))}
+        except sqlite3.OperationalError:         # database from before this table
+            pass
     count: dict[str, int] = {}
     for r in rows:
         md = max(count.get(r["home"], 0), count.get(r["away"], 0)) + 1
-        r["matchday"] = md
         count[r["home"]] = count[r["away"]] = md
+        r["matchday"] = official.get((r["home"], r["away"])) or min(md, 34)
     return rows
 
 

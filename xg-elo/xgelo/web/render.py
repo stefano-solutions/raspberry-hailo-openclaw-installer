@@ -406,7 +406,7 @@ def matches_page(conn, meta: dict, season: str | None, team: str | None) -> str:
         {r[0] for r in conn.execute("SELECT season FROM team_seasons WHERE team = ?", (team,))}, reverse=True)
     total = 0
     for s in target:
-        rows = queries.with_matchdays(queries.matches(conn, season=s))
+        rows = queries.with_matchdays(conn, queries.matches(conn, season=s))
         if team:
             rows = [r for r in rows if team in (r["home"], r["away"])]
         total += len(rows)
@@ -533,7 +533,7 @@ def team_page(conn, meta: dict, key: str, ab: str | None, season: str | None) ->
         sel = t["seasons"][-1]
     if sel not in t["seasons"]:
         sel = t["seasons"][-1]
-    rows = [r for r in queries.with_matchdays(queries.matches(conn, season=sel)) if key in (r["home"], r["away"])]
+    rows = [r for r in queries.with_matchdays(conn, queries.matches(conn, season=sel)) if key in (r["home"], r["away"])]
     mtable = (f'<div class="scroll"><table class="matches">{MATCH_HEAD}<tbody>'
               + "".join(_match_row(r, key) for r in rows) + "</tbody></table></div>")
     def extreme(label, r):
@@ -625,7 +625,7 @@ def match_page(conn, meta: dict, match_id: str) -> str | None:
     m = queries.match(conn, match_id)
     if m is None or m["elo_home"] is None:
         return None
-    season_rows = queries.with_matchdays(queries.matches(conn, season=m["season"]))
+    season_rows = queries.with_matchdays(conn, queries.matches(conn, season=m["season"]))
     md = next((r["matchday"] for r in season_rows if r["id"] == m["id"]), None)
     played = m["xr_home"] is not None
     waiting = not played and m["goals_home"] is not None and m["goals_away"] is not None
@@ -806,7 +806,7 @@ def next_round(conn, fixtures: list[dict]) -> dict:
     """{matchday: its open games} in time order."""
     if not fixtures:
         return {}
-    md_of = {r["id"]: r["matchday"] for r in queries.with_matchdays(queries.matches(conn, season=fixtures[0]["season"]))}
+    md_of = {r["id"]: r["matchday"] for r in queries.with_matchdays(conn, queries.matches(conn, season=fixtures[0]["season"]))}
     groups: dict = {}
     for m in fixtures:
         groups.setdefault(md_of.get(m["id"]), []).append(m)

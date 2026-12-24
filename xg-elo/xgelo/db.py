@@ -50,6 +50,15 @@ CREATE TABLE IF NOT EXISTS second_division (
     PRIMARY KEY (season, position)
 );
 
+-- Official matchday of every pairing (OpenLigaDB); by pairing, because it never changes
+CREATE TABLE IF NOT EXISTS matchdays (
+    season INTEGER NOT NULL,
+    home   TEXT NOT NULL,
+    away   TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    PRIMARY KEY (season, home, away)
+);
+
 -- The tips as they stood before kickoff, never changed afterwards (see kicktipp.record_tips).
 -- By pairing, not by match id: a game can change its id with its source.
 CREATE TABLE IF NOT EXISTS tip_log (

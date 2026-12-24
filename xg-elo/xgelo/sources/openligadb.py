@@ -12,9 +12,11 @@ xG already stored for the same game.
 """
 
 import json
+import time
 from datetime import datetime, timezone
 
 from . import MatchRow
+from .. import db, teams
 from .http import Client
 
 BASE = "https://api.openligadb.de"
@@ -81,6 +83,42 @@ def final_score(match: dict) -> tuple[int | None, int | None]:
     if not final:
         return None, None
     return _goals(final[0].get("pointsTeam1")), _goals(final[0].get("pointsTeam2"))
+
+
+def matchdays(data: list) -> list[tuple[str, str, int]]:
+    """(home key, away key, official matchday) of every game of a season."""
+    out = []
+    for m in data:
+        try:
+            names = m["team1"]["teamName"], m["team2"]["teamName"]
+            number = int(m["group"]["groupOrderID"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if 1 <= number <= 34:
+            out.append((teams.resolve(names[0])[0], teams.resolve(names[1])[0], number))
+    return out
+
+
+def fill_matchdays(conn, log=print, client: Client | None = None, pause: float = 1.0) -> int:
+    """Store the official matchdays of every season that lacks some; asks only for those."""
+    lacking = [r[0] for r in conn.execute(
+        "SELECT m.season FROM matches m LEFT JOIN matchdays d ON d.season = m.season AND d.home = m.home "
+        "AND d.away = m.away WHERE d.number IS NULL GROUP BY m.season ORDER BY m.season")]
+    stored = 0
+    for i, season in enumerate(lacking):
+        if i:
+            time.sleep(pause)
+        try:
+            rows = matchdays(fetch_matches(season, client))
+        except Exception as exc:         # network or format: the next update asks again
+            log(f"OpenLigaDB: Spieltage {season}/{(season + 1) % 100:02d} nicht verfügbar: {exc}")
+            continue
+        with db.transaction(conn):
+            conn.executemany("INSERT OR REPLACE INTO matchdays VALUES(?,?,?,?)", [(season, *r) for r in rows])
+        stored += len(rows)
+    if stored:
+        log(f"OpenLigaDB: offizielle Spieltage für {stored} Spiele")
+    return stored
 
 
 def parse_matches(data: list, season: int) -> list[MatchRow]:
