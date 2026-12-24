@@ -544,7 +544,7 @@ def team_page(conn, meta: dict, key: str, ab: str | None, season: str | None) ->
     body = f"""<section class="head"><h1>{h(t["name"])}</h1>
 <p class="sub">Elo <b>{num(cur["elo"])}</b> · {status} · Tilt {tilt_pct(cur["tilt"])}</p></section>
 <section class="card"><div class="card-head"><h2>Höchst- und Tiefstwert</h2>{since}</div>
-<div class="scroll"><table class="plain extremes"><thead><tr><th></th><th class="n">Elo</th><th>erreicht am</th><th>nach dem Spiel (xG-Ergebnis)</th></tr></thead>
+<div class="scroll"><table class="plain extremes"><thead><tr><th></th><th class="n">Elo</th><th>erreicht am</th><th title="Spiel, nach dem der Wert erreicht war, mit xG-Ergebnis">nach Spiel (xG)</th></tr></thead>
 <tbody>{extreme("Höchstwert", t["best"])}{extreme("Tiefstwert", t["worst"])}</tbody></table></div>
 <p class="legend">Stand nach dem genannten Spiel; beim Aufstieg übernommene Startwerte zählen nicht.</p></section>
 <section class="card"><div class="card-head"><h2>Elo-Verlauf</h2><span class="muted">{toggle} ·
@@ -1259,7 +1259,7 @@ def facts_page(conn, meta: dict, season: str | None) -> str:
     pk = facts.peaks(conn, seasons)
     def peak_table(items, label):
         return ('<div class="scroll"><table class="plain"><thead><tr><th class="n">#</th><th>Verein</th>'
-                f'<th class="n">{label}</th><th>erreicht am</th><th>nach dem Spiel (xG-Ergebnis)</th></tr></thead><tbody>'
+                f'<th class="n">{label}</th><th>erreicht am</th><th title="Spiel, nach dem der Wert erreicht war, mit xG-Ergebnis">nach Spiel (xG)</th></tr></thead><tbody>'
                 + _rows(enumerate(items, 1), lambda x: [
                     f'<td class="n">{x[0]}</td>', f'<td>{team_link(x[1]["key"], x[1]["name"])}</td>',
                     f'<td class="n"><b>{num(x[1]["elo"])}</b></td>', f'<td class="when">{date_de(x[1]["date"])}</td>',
