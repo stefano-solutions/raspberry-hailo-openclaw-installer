@@ -536,10 +536,17 @@ def team_page(conn, meta: dict, key: str, ab: str | None, season: str | None) ->
     rows = [r for r in queries.with_matchdays(queries.matches(conn, season=sel)) if key in (r["home"], r["away"])]
     mtable = (f'<div class="scroll"><table class="matches">{MATCH_HEAD}<tbody>'
               + "".join(_match_row(r, key) for r in rows) + "</tbody></table></div>")
+    def extreme(label, r):
+        after = _game_cell(r["match"]) if r["match"] else f'<span class="muted">{h(r["note"] or "ohne Spiel")}</span>'
+        return (f'<tr><th scope="row">{label}</th><td class="n"><b>{num(r["elo"])}</b></td><td class="when">{date_de(r["date"])}</td>'
+                f'<td>{after}</td></tr>')
+    since = f' <span class="muted">seit {season_label(t["extremes_since"])}</span>' if t["extremes_since"] else ""
     body = f"""<section class="head"><h1>{h(t["name"])}</h1>
-<p class="sub">Elo <b>{num(cur["elo"])}</b> · {status} · Tilt {tilt_pct(cur["tilt"])} ·
-{f"seit {season_label(t['extremes_since'])}: " if t["extremes_since"] else ""}Bestwert {num(t["best"]["elo"])} ({date_de(t["best"]["date"], False)}) · Tiefstwert {num(t["worst"]["elo"])}
-({date_de(t["worst"]["date"], False)})</p></section>
+<p class="sub">Elo <b>{num(cur["elo"])}</b> · {status} · Tilt {tilt_pct(cur["tilt"])}</p></section>
+<section class="card"><div class="card-head"><h2>Höchst- und Tiefstwert</h2>{since}</div>
+<div class="scroll"><table class="plain extremes"><thead><tr><th></th><th class="n">Elo</th><th>erreicht am</th><th>nach dem Spiel (xG-Ergebnis)</th></tr></thead>
+<tbody>{extreme("Höchstwert", t["best"])}{extreme("Tiefstwert", t["worst"])}</tbody></table></div>
+<p class="legend">Stand nach dem genannten Spiel; beim Aufstieg übernommene Startwerte zählen nicht.</p></section>
 <section class="card"><div class="card-head"><h2>Elo-Verlauf</h2><span class="muted">{toggle} ·
 <a href="/api/verein/{h(key)}.csv">CSV</a></span></div>{chart}
 <p class="legend">Grüner Punkt: Aufstieg (übernimmt die Elo eines Absteigers) · roter Punkt: Abstieg.
@@ -1250,11 +1257,16 @@ def facts_page(conn, meta: dict, season: str | None) -> str:
             f'<button>Anzeigen</button></form>')
 
     pk = facts.peaks(conn, seasons)
-    peaks = ('<div class="scroll"><table class="plain"><thead><tr><th class="n">#</th><th>Verein</th><th class="n">Höchstwert</th>'
-             '<th>erreicht am</th></tr></thead><tbody>'
-             + _rows(enumerate(pk, 1), lambda x: [f'<td class="n">{x[0]}</td>', f'<td>{team_link(x[1]["key"], x[1]["name"])}</td>',
-                                                 f'<td class="n"><b>{num(x[1]["elo"])}</b></td>', f'<td>{date_de(x[1]["date"])}</td>'])
-             + "</tbody></table></div>")
+    def peak_table(items, label):
+        return ('<div class="scroll"><table class="plain"><thead><tr><th class="n">#</th><th>Verein</th>'
+                f'<th class="n">{label}</th><th>erreicht am</th><th>nach dem Spiel (xG-Ergebnis)</th></tr></thead><tbody>'
+                + _rows(enumerate(items, 1), lambda x: [
+                    f'<td class="n">{x[0]}</td>', f'<td>{team_link(x[1]["key"], x[1]["name"])}</td>',
+                    f'<td class="n"><b>{num(x[1]["elo"])}</b></td>', f'<td class="when">{date_de(x[1]["date"])}</td>',
+                    f'<td>{_game_cell(x[1]["match"])}</td>'])
+                + "</tbody></table></div>")
+    peaks = peak_table(pk, "Höchstwert")
+    lows = peak_table(facts.peaks(conn, seasons, lowest=True), "Tiefstwert")
     series = [team_series(conn, p["key"], p["name"], f"s{i}", seasons[0], seasons[-1])[0] for i, p in enumerate(pk[:4])]
     chart = charts.line_chart(with_gaps(series), bands=charts.season_bands(seasons[0], seasons[-1]),
                               x_ticks=charts.month_ticks(sel) if sel else None,
@@ -1329,7 +1341,9 @@ def facts_page(conn, meta: dict, season: str | None) -> str:
     body = f"""<section class="head"><h1>Fakten</h1>
 <p class="sub">Rekorde und Besonderheiten der gewerteten Saisons · {span} · {len(rows)} Spiele</p>{form}</section>
 <section><h2>Höchststände</h2>{peaks}
-<p class="legend">Die höchste Elo jedes Vereins nach einem Spiel im Zeitraum.</p></section>
+<p class="legend">Die höchste Elo jedes Vereins im Zeitraum und das Spiel, nach dem sie erreicht war.</p></section>
+<section><h2>Tiefststände</h2>{lows}
+<p class="legend">Die niedrigste Elo jedes Vereins im Zeitraum und das Spiel, nach dem sie erreicht war.</p></section>
 <section class="card"><h2>Elo-Verlauf der vier besten</h2>{chart}</section>
 <section><h2>Elo gewonnen und verloren</h2>{changes}</section>
 <section><h2>Größte Überraschungen</h2>{up}

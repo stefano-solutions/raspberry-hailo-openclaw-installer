@@ -160,14 +160,16 @@ class PagesTest(unittest.TestCase):
             # the test data ends before the displayed seasons: extremes over everything
             t = queries.team(conn, "borussia-dortmund")
             self.assertIsNone(t["extremes_since"])
-            self.assertEqual(t["worst"]["elo"], min(r["elo"] for r in t["history"]))
+            self.assertEqual(t["worst"]["elo"], min(r["elo"] for r in t["history"] if r["kind"] == "match"))
             with mock.patch.object(config, "DISPLAY_FROM_SEASON", 2015):
                 t = queries.team(conn, "borussia-dortmund")
-            later = [r for r in t["history"] if r["date"] >= "2015-07-01"]
+            later = [r for r in t["history"] if r["date"] >= "2015-07-01" and r["kind"] == "match"]
             self.assertEqual(t["extremes_since"], 2015)
             self.assertEqual((t["best"]["elo"], t["worst"]["elo"]),
                              (max(r["elo"] for r in later), min(r["elo"] for r in later)))
             self.assertGreaterEqual(t["worst"]["date"], "2015-07-01")
+            for r in (t["best"], t["worst"]):
+                self.assertEqual(r["match"]["id"], r["match_id"])
         finally:
             conn.close()
 

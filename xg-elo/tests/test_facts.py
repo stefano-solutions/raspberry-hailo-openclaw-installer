@@ -63,10 +63,19 @@ class PageTest(unittest.TestCase):
             for season in (None, "2016"):
                 html = render.facts_page(self.conn, {}, season)
                 self.assertIn("<h1>Fakten</h1>", html)
-                for part in ("Höchststände", "Größte Überraschungen", "Serien", 'id="facts-chart"'):
+                for part in ("Höchststände", "Tiefststände", "Größte Überraschungen", "Serien", 'id="facts-chart"'):
                     self.assertIn(part, html)
             self.assertIn("xG-Meister und echter Meister", render.facts_page(self.conn, {}, None))
             self.assertNotIn("xG-Meister und echter Meister", render.facts_page(self.conn, {}, "2016"))
+
+    def test_highs_and_lows_name_the_game(self):
+        for lowest in (False, True):
+            rows = facts.peaks(self.conn, [2015, 2016], limit=30, lowest=lowest)
+            self.assertEqual([r["elo"] for r in rows], sorted((r["elo"] for r in rows), reverse=not lowest))
+            for r in rows:
+                m = r["match"]
+                self.assertEqual(r["date"], m["kickoff"][:10])
+                self.assertAlmostEqual(r["elo"], m["elo_home_post"] if m["home"] == r["key"] else m["elo_away_post"])
 
     def test_no_rated_season(self):
         html = render.facts_page(self.conn, {}, None)       # tests pin the display start to 2019

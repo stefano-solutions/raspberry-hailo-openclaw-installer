@@ -164,8 +164,12 @@ def team(conn, key: str) -> dict | None:
     # extremes from the first displayed season on: the burn-in starts every club at the
     # same artificial value (clubs without later history keep all of it)
     shown = [r for r in hist if r["date"] >= f"{config.DISPLAY_FROM_SEASON}-07-01"] or hist
-    best = max(shown, key=lambda h: h["elo"])
-    worst = min(shown, key=lambda h: h["elo"])
+    # reached in a game, like /fakten: a rating inherited with promotion does not count
+    games = [r for r in shown if r["kind"] == "match"] or shown
+    best = max(games, key=lambda h: h["elo"])
+    worst = min(games, key=lambda h: h["elo"])
+    for r in (best, worst):                  # the game that led there
+        r["match"] = match(conn, r["match_id"]) if r["kind"] == "match" and r["match_id"] else None
     return {"key": key, "name": info["name"], "short": info["short"], "history": hist,
             "seasons": member, "best": best, "worst": worst, "current": hist[-1],
             "extremes_since": config.DISPLAY_FROM_SEASON if shown is not hist else None}

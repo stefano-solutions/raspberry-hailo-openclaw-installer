@@ -19,18 +19,21 @@ def played(conn, seasons: list[int]) -> list[dict]:
     return rows
 
 
-def peaks(conn, seasons: list[int], limit: int = 12) -> list[dict]:
-    """Every club's highest Elo after a game in the period, best first."""
+def peaks(conn, seasons: list[int], limit: int = 12, lowest: bool = False) -> list[dict]:
+    """Every club's highest (or lowest) Elo after a game in the period, the most extreme
+    first, with the game that led there."""
     lo, hi = f"{seasons[0]}-07-01", f"{seasons[-1] + 1}-07-01"
     names = queries.team_names(conn)
+    sign = -1 if lowest else 1
     best: dict = {}
-    for team, day, elo in conn.execute(
-            "SELECT team, date, elo FROM team_history WHERE kind = 'match' AND date >= ? AND date < ? ORDER BY seq",
+    for team, day, elo, mid in conn.execute(
+            "SELECT team, date, elo, match_id FROM team_history WHERE kind = 'match' AND date >= ? AND date < ? ORDER BY seq",
             (lo, hi)):
-        if team not in best or elo > best[team][1]:
-            best[team] = (day, elo)
-    out = [{"key": t, "name": names[t]["name"], "date": d, "elo": e} for t, (d, e) in best.items()]
-    return sorted(out, key=lambda r: -r["elo"])[:limit]
+        if team not in best or sign * elo > sign * best[team][1]:
+            best[team] = (day, elo, mid)
+    top = sorted(best.items(), key=lambda x: -sign * x[1][1])[:limit]
+    return [{"key": t, "name": names[t]["name"], "date": d, "elo": e, "match": queries.match(conn, mid)}
+            for t, (d, e, mid) in top]
 
 
 def elo_change(conn, seasons: list[int]) -> list[dict]:

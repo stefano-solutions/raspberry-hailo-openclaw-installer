@@ -101,7 +101,7 @@ hebt das ab dem nächsten Start auf.
 | `/kicktipp/eintragen` | **Tipps bei Kicktipp eintragen:** Skript für die iPhone-App Scriptable, Lesezeichen (oder Userscript `/kicktipp.user.js`), das die geöffnete Tippabgabe im eigenen, angemeldeten Browser ausfüllt; speichern bleibt Handarbeit. Es liest `/api/kicktipp.json`: der Markt-Tipp, sobald dessen Quoten höchstens 3 Stunden vor dem Anpfiff gelesen wurden, sonst der Tipp von xG-Elo. Eine Anmeldung durch das Programm gibt es nicht, Kicktipp sichert sie gegen automatisierte Zugriffe. |
 | `/kicktipp/widget` | iPhone-Widget für die App Scriptable (Home- und Sperrbildschirm): Skript zum Kopieren und Anleitung. Daten: `/api/widget.json`. |
 | `/kicktipp.ics` | Kalender zum Abonnieren: Erinnerung 50 Minuten vor jedem festen Anpfiff. |
-| `/fakten` | **Rekorde und Fakten** der gewerteten Saisons, alle zusammen oder je Saison: Höchststände der Vereine mit Datum und der Verlauf der vier besten (wie ClubElos „Peak moments“), Elo gewonnen und verloren, größte Überraschungen (xG-Siege mit der kleinsten Siegchance), größte Elo-Sprünge, deutlichste xG-Ergebnisse, die meisten xG eines Teams, Glück und Pech (echtes Ergebnis gegen die xG-Tendenz), Serien ohne xG-Niederlage und xG-Siegesserien, über alle Saisons dazu xG-Meister gegen echten Meister und die meisten xG-Punkte einer Saison. |
+| `/fakten` | **Rekorde und Fakten** der gewerteten Saisons, alle zusammen oder je Saison: Höchst- und Tiefststände der Vereine mit Datum und dem Spiel, nach dem sie erreicht waren, und der Verlauf der vier besten (wie ClubElos „Peak moments“), Elo gewonnen und verloren, größte Überraschungen (xG-Siege mit der kleinsten Siegchance), größte Elo-Sprünge, deutlichste xG-Ergebnisse, die meisten xG eines Teams, Glück und Pech (echtes Ergebnis gegen die xG-Tendenz), Serien ohne xG-Niederlage und xG-Siegesserien, über alle Saisons dazu xG-Meister gegen echten Meister und die meisten xG-Punkte einer Saison. |
 | `/aufstieg` | Welcher Aufsteiger welche Elo übernommen hat. |
 | `/system` | Betrieb (fehlende Daten mit Ursache und Befehl), Methodik, aktuelle Parameter, xG-Quellen, Ergebnis-Histogramm, HFA-Verlauf und Prognosegüte ohne Blick in die Zukunft (Trefferquote, RPS und Kalibrierung gegenüber einer Prognose ohne Elo, je Saison; das Histogramm wird dafür zu Beginn jeder Saison nur aus den Spielen davor geschätzt). |
 | `/api` | CSV-Schnittstellen im Stil der ClubElo-API (siehe unten). |
@@ -459,7 +459,7 @@ Umgebungsvariablen. Für die Dienste trägt man sie in `~/.local/share/xgelo/xge
 ## Entwicklung
 
 ```bash
-python3 -m unittest discover -s tests -t .     # 245 Tests, knapp eine Minute auf dem Pi
+python3 -m unittest discover -s tests -t .     # 246 Tests, knapp eine Minute auf dem Pi
 ```
 
 Die Tests nutzen **synthetische** Saisons (`tests/synthetic.py`). Die Vereine je Saison
